@@ -8,7 +8,7 @@ import { CONSIGNMENT_TYPES, INTAKE_CONSIGNMENT_TYPES, ITEM_STATUSES } from "../l
 import { IntakeAccountError, nextItemIdentity, resolveIntakeAccountId } from "../services/items.service";
 import { itemListQuerySchema, listCategories, listItems } from "../services/itemList.service";
 import { loadPrintableItems, printItemsAsJob } from "../services/printJobs.service";
-import { suggestMetadata } from "../adapters/cv";
+import { PhotoError, attachIntakePhotos, deletePhotoFiles } from "../services/photos.service";
 import { parseTagNumber } from "../lib/barcode";
 import { FlipError, flipReason, flipToStore } from "../services/expiry.service";
 
@@ -62,7 +62,7 @@ itemsRouter.get("/:id", async (req, res) => {
     where: { id: req.params.id, storeId: req.session!.storeId },
     include: {
       account: true,
-      photos: true,
+      photos: { orderBy: { sortOrder: "asc" }, select: { id: true, role: true, sortOrder: true, width: true, height: true, createdAt: true } },
       history: { orderBy: { timestamp: "desc" } },
       // Lets the detail page show the sale and know up front what PATCH/DELETE
       // will refuse (sold items' price/status/account; any financial record).
@@ -99,7 +99,8 @@ const intakeSchema = z.object({
   price: z.number().positive(),
   pricePremium: z.number().positive().optional(),
   accountId: z.string().nullable().optional(),
-  photoUrl: z.string().optional(),
+  // Photos uploaded during this intake (POST /photos), main photo first.
+  photoIds: z.array(z.string()).max(12).optional(),
 });
 
 // Item Intake. accountId resolution follows resolveIntakeAccountId's rules — see
@@ -132,7 +133,7 @@ itemsRouter.post("/", async (req, res) => {
   const storeId = req.session!.storeId;
   const item = await prisma.$transaction(async (tx) => {
     const { itemNumber, sku, tagAccountNumber, accountItemNumber } = await nextItemIdentity(tx, storeId, accountId);
-    return tx.item.create({
+    const created = await tx.item.create({
       data: {
         sku,
         itemNumber,
@@ -155,9 +156,6 @@ itemsRouter.post("/", async (req, res) => {
         status: "AVAILABLE",
         accountId,
         storeId,
-        photos: parsed.data.photoUrl
-          ? { create: [{ url: parsed.data.photoUrl, source: "MANUAL" }] }
-          : undefined,
         history: {
           create: [
             {
@@ -170,9 +168,15 @@ itemsRouter.post("/", async (req, res) => {
         },
       },
     });
+    await attachIntakePhotos(tx, req.session!, created.id, parsed.data.photoIds ?? []);
+    return created;
+  }).catch((err) => {
+    if (err instanceof PhotoError) return err;
+    throw err;
   });
+  if (item instanceof PhotoError) return res.status(item.status).json({ error: item.message });
 
-  await recordAudit(req.session!, "Item", item.id, "INTAKE", { accountId, sku: item.sku });
+  await recordAudit(req.session!, "Item", item.id, "INTAKE", { accountId, sku: item.sku, photos: parsed.data.photoIds?.length ?? 0 });
   res.status(201).json({ item });
 });
 
@@ -200,14 +204,6 @@ itemsRouter.post("/print-batch", async (req, res) => {
   }
   const { job, results } = await printItemsAsJob(session, items, parsed.data.source);
   res.json({ printJobId: job.id, printed: results });
-});
-
-// Computer-vision metadata suggestion stub, called after a photo is captured on the
-// Intake screen (tech_stack_document.md's cloud CV step).
-itemsRouter.post("/suggest-metadata", async (req, res) => {
-  const photoUrl = typeof req.body?.photoUrl === "string" ? req.body.photoUrl : "";
-  const suggestion = await suggestMetadata(photoUrl);
-  res.json(suggestion);
 });
 
 const priceUpdateSchema = z.object({ price: z.number().positive() });
@@ -450,11 +446,13 @@ itemsRouter.delete("/:id", requireRole(...PRICE_AND_ACCOUNT_ROLES), async (req, 
     });
   }
   const { _count, ...snapshot } = item;
+  const photos = await prisma.photo.findMany({ where: { itemId: item.id }, select: { path: true } });
   await prisma.$transaction([
     prisma.itemHistory.deleteMany({ where: { itemId: item.id } }),
     prisma.photo.deleteMany({ where: { itemId: item.id } }),
     prisma.item.delete({ where: { id: item.id } }),
   ]);
+  deletePhotoFiles(photos.map((p) => p.path));
   await recordAudit(session, "Item", item.id, "DELETE", { snapshot });
   res.status(204).end();
 });

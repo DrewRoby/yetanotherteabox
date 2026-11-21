@@ -43,6 +43,7 @@ export function Button({
   variant = "primary",
   disabled,
   className = "",
+  title,
 }: {
   children: ReactNode;
   onClick?: () => void;
@@ -50,6 +51,7 @@ export function Button({
   variant?: "primary" | "secondary" | "outline";
   disabled?: boolean;
   className?: string;
+  title?: string;
 }) {
   const variants: Record<string, string> = {
     primary: "bg-crimson text-white border-ink shadow-[3px_3px_0_theme(colors.gold)] hover:bg-ink",
@@ -58,6 +60,7 @@ export function Button({
   };
   return (
     <button
+      title={title}
       type={type}
       onClick={onClick}
       disabled={disabled}

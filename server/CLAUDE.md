@@ -33,7 +33,8 @@ no shared package).
 - `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values").
 - `Account` — polymorphic party items/payouts attach to: `accountType ∈ {CONSIGNOR, VENDOR, DONOR, BOOTH_OWNER, STORE, HOLDING}` (`HOLDING` = Lost & Found — see "Lost & Found" under Accounts). Every store has exactly one `STORE`-type account (store-owned inventory) so intake always has a target. `isStoreAccount` flags *additional* store-owned accounts (a shop's per-year "2019 Inventory" buckets, kept separate for their history) under an ordinary `CONSIGNOR`/`VENDOR`/`BOOTH_OWNER` type. **`isBalanceBearing()` (`src/services/accounts.service.ts`) is the one rule for "is this account owed money"** — balance-bearing type *and* not flagged; checkout credits, payouts, `serializeAccount()`'s balance stripping (Donor/Store/flagged — removed from the API response, not just hidden in the UI) and the dashboard's pending-payout total (`BALANCE_BEARING_WHERE`) all use it. Don't test `BALANCE_BEARING_ACCOUNT_TYPES` alone. `isActive` = dormant flag (see "Active flag" under Accounts). `lastSaleAt` is denormalized (see Accounts). `accountNumber` (`@@unique([storeId, accountNumber])`) is the number staff know an account by and `nextItemNumber` its item-tag counter — see "Account and tag numbers". `mailingAddress` (free text, like `Store.location`) and `paymentMethod` have **no current write path** — populated only by direct SQL (e.g. a migration), not reachable via any route or UI today.
 - `Item` — `accountId` is **required** (no intake without an account). `status ∈ {PENDING, AVAILABLE, SOLD, DONATED, DISPOSED, RETURNED}`. `consignmentType` = how the store got a store-owned item (`CONSIGNMENT_TYPES`: Buy-Outright, Trade, Walk-in Donation, Expired Consignment; null = consigned) and `cost` its cost basis — set at intake (store-owned accounts only) or by a Manager+ edit; see "Consignment expiry, flips and acquisition". `donatedAt` / `flippedAt` stamp donation and flip-to-store. `sku` is also the barcode value (see below) — POS scan lookup, the printed tag, and the web `Barcode` component all key off it. `itemNumber` (`@@unique([storeId, itemNumber])`) is the number encoded in `sku` — see "Barcode values" for the invariant. `tagAccountNumber`/`accountItemNumber` are the human item number "4545-12" — see "Account and tag numbers". `soldAt`/`paidOutAt` are denormalized latest sale/payout dates for list sorting (see "Item lists"). `claimedAt` = when the item was claimed off a Lost & Found account (see Accounts).
-- `ItemHistory`, `Photo`, `Sale`, `Device`, `Heartbeat` — as named.
+- `ItemHistory`, `Sale`, `Device`, `Heartbeat` — as named.
+- `Photo` — an item photo: a JPEG **file** under the photos dir plus this row (`path`, `role`, `sortOrder` 0 = main, size, sha256). `itemId` is null while an intake is still being entered. See "Item photos" below.
 - `Payout` — `payoutNumber` is the human-facing "Payout #" (migrated payouts keep the source system's number; new ones `nextPayoutNumber()`).
 - `PayoutLine` — itemization of a `Payout`; a `Sale` with a line counts as paid out. See "Accounts" below.
 - `Sale.transactionId` — the ticket (one checkout); see "POS" and "Reports".
@@ -463,11 +464,43 @@ and their times are posting times; the UI says so. `/inventory-aging` and `/payo
 sign-in-sheet badge endpoints (`/sign-in-sheet`, `/sign-in-sheet/issue`,
 `/sign-in-sheet/:userId`) — see "Sign-in-sheet badges" above.
 
+## Item photos (`src/services/photos.service.ts`, `src/routes/photos.routes.ts`, 2026-11-20)
+
+Phase A of `Docs/cv-intake-design.md` (real photos, no AI yet). Files live under
+`PHOTOS_DIR`: `TEABOX_PHOTOS_DIR`, which `bootstrap.ts` sets to `photos/` beside the
+database when packaged (the Windows exe's folder; `~/.local/share/teabox/photos` on Linux),
+else `server/var/photos` (gitignored). Layout `<yyyy>/<mm>/<random>.jpg` + `_t.jpg`
+thumbnail. **No native image library** (sharp etc. can't be bundled cleanly by pkg): the
+browser downscales to 1600px, makes the 320px thumbnail and re-encodes
+(`web/src/lib/photoImage.ts`); the server only checks each upload is a well-formed JPEG
+(`image-size`, ≤4096px) and strips APPn metadata segments except JFIF/Adobe
+(`stripJpegMetadata` — phones put GPS in EXIF).
+
+- `POST /photos` (multipart `photo` + `thumb`, fields `role`, `source`, optional `itemId`;
+  `multer` 2.x, memory storage, 6 MB): staff + Consignor/Booth Owner (the intake roles).
+  Without `itemId` the photo is **unattached** — `POST /items { photoIds }` attaches the
+  uploader's own unattached photos in the given order inside the intake transaction
+  (`attachIntakePhotos`; anything else 400s the whole intake). With `itemId` (staff only)
+  it's appended to a saved item, audited `ADD_PHOTO`. Max 12 per item.
+- `GET /photos/:id[?thumb=1]` — `canViewPhoto()`: staff and **Register** see the store's
+  photos (POS shows them), account-scoped sessions their own items', unattached ones only
+  their uploader; anything else 404s. `Cache-Control: private, no-cache` + ETag on
+  purpose: the browser cache is keyed by URL, not session, so `max-age` would hand a
+  cached photo to the next person signed in on a shared PC without asking the server.
+- `PATCH /photos/:id { main: true }` (staff, `MAIN_PHOTO`), `DELETE /photos/:id`
+  (uploader for unattached, staff for attached, `DELETE_PHOTO`). Deleting an item deletes
+  its photos' rows and files.
+- `startPhotoSweepTimer()` (`index.ts`) removes unattached photos older than a day
+  (intakes never saved), rows and files.
+- `GET /items/:id` returns `photos` (main first); POS `/lookup` and `/inventory-search`
+  return the main photo id (`MAIN_PHOTO` in `pos.routes.ts`). The old `adapters/cv.ts`
+  stub and `POST /items/suggest-metadata` are gone; Phase B (vision suggestions) adds
+  `adapters/vision.ts`.
+
 ## Adapters (`src/adapters/`) — all stubs, all swappable
 
 `printer.ts` (writes rendered tag tickets to a print-jobs dir instead of talking ZPL/
-ESC/POS to a real label printer — see "Ticket printing" above), `cv.ts` (canned brand/
-category suggestions), `email.ts` (logs instead of sending), `cloudSync.ts` (stamps
+ESC/POS to a real label printer — see "Ticket printing" above), `email.ts` (logs instead of sending), `cloudSync.ts` (stamps
 `Heartbeat.lastSyncedAt` locally instead of pushing to Azure/DO). Each keeps the
 interface a real integration would use.
 

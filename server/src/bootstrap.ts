@@ -123,6 +123,8 @@ if (isPackaged) {
     // safe form (`file:C:/Users/...`) and work identically as a filesystem path.
     process.env.DATABASE_URL = `file:${dbPath.split(path.sep).join("/")}`;
     process.env.TEABOX_PRINT_JOBS_DIR = printJobsDir;
+    // Item photos travel with the database (Docs/cv-intake-design.md §5.1).
+    process.env.TEABOX_PHOTOS_DIR = path.join(portableDir, "photos");
     packagedDbPath = dbPath;
   } else {
     // Standard Linux convention for a native package's mutable data — deliberately not
@@ -145,6 +147,7 @@ if (isPackaged) {
 
     process.env.DATABASE_URL = `file:${dbPath}`;
     process.env.TEABOX_PRINT_JOBS_DIR = path.join(dataDir, "print-jobs");
+    process.env.TEABOX_PHOTOS_DIR = path.join(dataDir, "photos");
     packagedDbPath = dbPath;
   }
 }

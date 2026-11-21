@@ -59,6 +59,12 @@ export const INTAKE_CONSIGNMENT_TYPES: ConsignmentType[] = ["Buy-Outright", "Tra
 // the store's to donate (Store.autoDonate) or keep (flip to store inventory).
 export const CONSIGNMENT_DAYS = 90;
 
+// Photo.role / Photo.source — item photos (src/services/photos.service.ts). LABEL is the
+// close-up of a brand/size/care tag, the shot vision suggestions read most from.
+export const PHOTO_ROLES = ["FRONT", "LABEL", "BACK", "DETAIL", "OTHER"] as const;
+export type PhotoRole = (typeof PHOTO_ROLES)[number];
+export const PHOTO_SOURCES = ["CAMERA", "UPLOAD"] as const; // "MIGRATED" is for import tools only
+
 // Item.auditLabel —Inventory Audit classifications (src/services/inventoryAudit.service.ts).
 // Applying a label: KEEP → nothing; EXPIRED_TO_STORE → item moves to the store's own
 // account; DONATE → DONATED; RETURN → RETURNED; WRITE_OFF → DISPOSED.

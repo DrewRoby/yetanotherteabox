@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { Button, Card } from "../components/Card";
 import { itemNo } from "../lib/itemNumber";
+import { PhotoThumb } from "../components/PhotoThumb";
 
 // Lazy: pulls in the @zxing/browser decoder, which is sizable and only needed once
 // someone actually opens the camera scanner.
@@ -14,6 +15,7 @@ interface CartItem {
   description: string;
   accountName: string;
   price: number;
+  photoId: string | null; // main photo — to check the item against its tag
 }
 
 interface SearchResult {
@@ -24,6 +26,7 @@ interface SearchResult {
   description: string;
   price: number;
   account: { name: string };
+  photos?: { id: string }[]; // main photo only (server: MAIN_PHOTO in pos.routes.ts)
 }
 type PosItem = SearchResult;
 
@@ -111,7 +114,18 @@ export function PosPage() {
   }
 
   function addToCart(item: PosItem) {
-    setCart((c) => [...c, { itemId: item.id, sku: item.sku, itemNo: itemNo(item), description: item.description, accountName: item.account.name, price: item.price }]);
+    setCart((c) => [
+      ...c,
+      {
+        itemId: item.id,
+        sku: item.sku,
+        itemNo: itemNo(item),
+        description: item.description,
+        accountName: item.account.name,
+        price: item.price,
+        photoId: item.photos?.[0]?.id ?? null,
+      },
+    ]);
   }
 
   function removeFromCart(itemId: string) {
@@ -185,10 +199,15 @@ export function PosPage() {
               {cart.map((item) => (
                 <tr key={item.itemId} className="border-b border-gray-100 even:bg-bone/40">
                   <td className="p-3">
-                    <span className="font-bold block">{item.description}</span>
-                    <span className="text-[10px] text-gray-500">
-                      Item # {item.itemNo} <span className="text-gold font-bold">|</span> {item.accountName}
-                    </span>
+                    <div className="flex gap-3 items-center">
+                      {item.photoId && <PhotoThumb id={item.photoId} size={44} />}
+                      <div>
+                        <span className="font-bold block">{item.description}</span>
+                        <span className="text-[10px] text-gray-500">
+                          Item # {item.itemNo} <span className="text-gold font-bold">|</span> {item.accountName}
+                        </span>
+                      </div>
+                    </div>
                   </td>
                   <td className="p-3">${item.price.toFixed(2)}</td>
                   <td className="p-3 text-crimson cursor-pointer text-center" onClick={() => removeFromCart(item.itemId)}>
@@ -306,10 +325,13 @@ function SearchModal({
               onClick={() => onSelect(r)}
               className="w-full text-left border-b border-gray-100 py-3 px-2 hover:bg-bone flex justify-between items-center"
             >
-              <div>
-                <div className="font-bold text-sm">{r.description}</div>
-                <div className="text-[11px] text-gray-500">
-                  Item # {itemNo(r)} · {r.account.name}
+              <div className="flex gap-3 items-center">
+                {r.photos?.[0] && <PhotoThumb id={r.photos[0].id} size={40} />}
+                <div>
+                  <div className="font-bold text-sm">{r.description}</div>
+                  <div className="text-[11px] text-gray-500">
+                    Item # {itemNo(r)} · {r.account.name}
+                  </div>
                 </div>
               </div>
               <div className="font-bold">${r.price.toFixed(2)}</div>

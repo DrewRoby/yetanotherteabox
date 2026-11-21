@@ -8,12 +8,8 @@ import { itemNo } from "../lib/itemNumber";
 import { acquisitionLabel, COSTED_ACQUISITIONS, INTAKE_ACQUISITIONS } from "../lib/acquisition";
 import { TagLabel } from "../components/TagLabel";
 import { AccountPicker, type AccountOption } from "../components/AccountPicker";
-
-interface CvSuggestion {
-  brand?: string;
-  category?: string;
-  confidence: number;
-}
+import { PhotoCapture, photosReady, releasePhotos, type IntakePhoto } from "../components/PhotoCapture";
+import { PhotoThumb } from "../components/PhotoThumb";
 
 interface QueuedTicket {
   itemId: string;
@@ -23,6 +19,7 @@ interface QueuedTicket {
   category: string;
   size: string;
   price: number;
+  photoId: string | null; // main photo, shown beside the tag preview
 }
 
 const ACCOUNT_SCOPED_ROLES = ["CONSIGNOR", "BOOTH_OWNER"];
@@ -47,8 +44,8 @@ export function IntakePage() {
   const [brand, setBrand] = useState("");
   const [size, setSize] = useState("");
   const [price, setPrice] = useState("");
-  const [suggestion, setSuggestion] = useState<CvSuggestion | null>(null);
-  const [capturing, setCapturing] = useState(false);
+  // Photos for the item being entered — uploaded as they're taken, attached on Save.
+  const [photos, setPhotos] = useState<IntakePhoto[]>([]);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ sku: string; tagNumber: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,17 +67,8 @@ export function IntakePage() {
     !isAccountScoped && !!selectedAccount && (selectedAccount.accountType === "STORE" || !!selectedAccount.isStoreAccount);
   const costed = COSTED_ACQUISITIONS.includes(acquired);
 
-  async function handleCapture() {
-    setCapturing(true);
-    try {
-      const s = await api.post<CvSuggestion>("/items/suggest-metadata", { photoUrl: "local-capture-stub" });
-      setSuggestion(s);
-      if (s.brand) setBrand(s.brand);
-      if (s.category) setCategory(s.category);
-    } finally {
-      setCapturing(false);
-    }
-  }
+  const uploadedPhotoIds = photos.filter((p) => p.status === "done" && p.id).map((p) => p.id!);
+  const photosBusy = !photosReady(photos);
 
   async function handleSave() {
     setError(null);
@@ -106,6 +94,7 @@ export function IntakePage() {
           size: size || undefined,
           price: Number(price),
           accountId: isAccountScoped ? undefined : selectedAccount?.id,
+          photoIds: uploadedPhotoIds.length ? uploadedPhotoIds : undefined,
           ...(storeOwned ? { consignmentType: acquired, ...(costed && cost !== "" ? { cost: Number(cost) } : {}) } : {}),
         }
       );
@@ -120,6 +109,7 @@ export function IntakePage() {
           category: res.item.category,
           size: res.item.size || "",
           price: res.item.price,
+          photoId: uploadedPhotoIds[0] ?? null,
         },
       ]);
       setPrintedCount(null);
@@ -129,7 +119,8 @@ export function IntakePage() {
       setSize("");
       setPrice("");
       setCost("");
-      setSuggestion(null);
+      releasePhotos(photos);
+      setPhotos([]);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save item.");
     } finally {
@@ -164,8 +155,13 @@ export function IntakePage() {
           <Button variant="secondary" onClick={() => navigate(-1)}>
             Discard
           </Button>
-          <Button onClick={handleSave} disabled={!accountReady || !description || !category || !price || (storeOwned && !acquired) || saving}>
-            {saving ? "Saving…" : "Save Item"}
+          <Button
+            onClick={handleSave}
+            disabled={
+              !accountReady || !description || !category || !price || (storeOwned && !acquired) || saving || photosBusy
+            }
+          >
+            {saving ? "Saving…" : photosBusy ? "Uploading photo…" : "Save Item"}
           </Button>
         </div>
       </div>
@@ -252,24 +248,8 @@ export function IntakePage() {
       <fieldset disabled={!accountReady} className="grid grid-cols-[400px_1fr] gap-6 disabled:opacity-50">
         <div className="flex flex-col gap-5">
           <Card>
-            <h3 className="text-xs uppercase font-bold border-b border-gray-100 pb-2 mb-3">Intake Capture</h3>
-            <div className="border border-ink h-56 flex items-center justify-center text-gray-400 relative">
-              <span className="absolute top-0 right-0 bg-crimson text-white text-[10px] px-2 py-1 font-bold uppercase">
-                Live View
-              </span>
-              <div className="text-center">
-                <div className="text-4xl mb-2 text-gold">📷</div>
-                <p className="text-xs uppercase">{capturing ? "Analyzing…" : "Awaiting Focus"}</p>
-              </div>
-            </div>
-            <Button className="w-full mt-3" onClick={handleCapture} disabled={capturing}>
-              Capture Image
-            </Button>
-            {suggestion && (
-              <p className="text-[11px] text-gray-500 mt-2">
-                CV suggestion applied (confidence {(suggestion.confidence * 100).toFixed(0)}%).
-              </p>
-            )}
+            <h3 className="text-xs uppercase font-bold border-b border-gray-100 pb-2 mb-3">Intake Photos</h3>
+            <PhotoCapture photos={photos} setPhotos={setPhotos} disabled={!accountReady} />
           </Card>
           <Card>
             <label className="block text-xs font-bold uppercase mb-2">Barcode / SKU</label>
@@ -351,17 +331,20 @@ export function IntakePage() {
 
 function TagPreview({ ticket, onRemove }: { ticket: QueuedTicket; onRemove: () => void }) {
   return (
-    <TagLabel
-      tag={ticket}
-      corner={
-        <button
-          onClick={onRemove}
-          title="Remove from batch (won't delete the item)"
-          className="text-gray-400 hover:text-crimson text-xs leading-none"
-        >
-          ✕
-        </button>
-      }
-    />
+    <div className="flex gap-2 items-start">
+      {ticket.photoId && <PhotoThumb id={ticket.photoId} size={56} />}
+      <TagLabel
+        tag={ticket}
+        corner={
+          <button
+            onClick={onRemove}
+            title="Remove from batch (won't delete the item)"
+            className="text-gray-400 hover:text-crimson text-xs leading-none"
+          >
+            ✕
+          </button>
+        }
+      />
+    </div>
   );
 }

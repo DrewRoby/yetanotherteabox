@@ -9,6 +9,9 @@ import { parseTagNumber } from "../lib/barcode";
 import { consignorShareOf, isBalanceBearing } from "../services/accounts.service";
 
 export const posRouter = Router();
+
+// The item's main photo, so the register can check the item against its tag.
+const MAIN_PHOTO = { orderBy: { sortOrder: "asc" as const }, take: 1, select: { id: true } };
 posRouter.use(authenticate, requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER", "EMPLOYEE", "REGISTER"));
 
 // Exact-match lookup for the scan/SKU field: a scanned barcode (the sku) or a typed tag
@@ -18,7 +21,7 @@ posRouter.get("/lookup", async (req, res) => {
   const tag = parseTagNumber(code);
   const item = await prisma.item.findFirst({
     where: { storeId: req.session!.storeId, status: "AVAILABLE", ...(tag ?? { sku: code }) },
-    include: { account: { select: { name: true } } },
+    include: { account: { select: { name: true } }, photos: MAIN_PHOTO },
   });
   if (!item) {
     // A donated item scanned at the till is still on the floor (auto-donation marks
@@ -26,7 +29,7 @@ posRouter.get("/lookup", async (req, res) => {
     // inventory and sell it (POST /items/:id/flip-to-store), rather than "not found".
     const donated = await prisma.item.findFirst({
       where: { storeId: req.session!.storeId, status: "DONATED", ...(tag ?? { sku: code }) },
-      include: { account: { select: { name: true } } },
+      include: { account: { select: { name: true } }, photos: MAIN_PHOTO },
     });
     if (donated) {
       return res.status(409).json({ error: "This item was marked donated", donated });
@@ -61,7 +64,7 @@ posRouter.get("/inventory-search", async (req, res) => {
   const [results, total] = await Promise.all([
     prisma.item.findMany({
       where,
-      include: { account: { select: { name: true } } },
+      include: { account: { select: { name: true } }, photos: MAIN_PHOTO },
       orderBy: { intakeDate: "desc" },
       skip: (pageNum - 1) * pageSize,
       take: pageSize,

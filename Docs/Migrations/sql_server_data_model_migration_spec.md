@@ -1,4 +1,4 @@
-<!-- migration-spec-freshness: schema.prisma=391e8bfb enums.ts=035299a9 -->
+<!-- migration-spec-freshness: schema.prisma=d4ce12ce enums.ts=f95d3a7e -->
 # Teabox Consignment — Data Model Migration Spec (SQL Server source)
 
 Status: **living document**. Update this file whenever the Prisma schema
@@ -530,13 +530,24 @@ required for correctness — nothing else reads `ItemHistory` for business logic
 
 ### 4.7 `Photo`
 
+Item photos are **JPEG files on disk** under Teabox's photos directory (beside
+`teabox.db` when packaged; `server/var/photos/` in dev), not blobs — see
+`server/src/services/photos.service.ts` and `Docs/cv-intake-design.md` §5.1. Liberty
+stores no item photos, so a Liberty migration writes **no** `Photo` rows.
+
 | Field | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `String` (cuid) | PK | |
-| `itemId` | `String` | FK → `Item` | |
-| `url` | `String` | required | **A URL/path string, not binary data.** Teabox has no blob storage — if the source SQL Server database stores images as `varbinary(max)`/`image` columns, those must be exported to actual files (local disk path or hosted URL) as a *separate* pre-migration step; there is nowhere in this schema to load raw image bytes. |
-| `source` | `String` | `"MANUAL" \| "CV_STUB"` (convention, not DB-enforced) | Use `"MANUAL"` for every migrated photo — `"CV_STUB"` is reserved for the computer-vision-suggestion stub adapter's own writes (`server/src/adapters/cv.ts`) and doesn't apply to historical data. |
-| `createdAt` | `DateTime` | | Preserve original photo-taken date if known. |
+| `storeId` | `String` | required | |
+| `itemId` | `String?` | FK → `Item` | Null only while an intake is in progress (swept after a day); a migration always sets it. |
+| `role` | `String` | `PHOTO_ROLES` in `enums.ts` (`FRONT`, `LABEL`, `BACK`, `DETAIL`, `OTHER`) | |
+| `sortOrder` | `Int` | default 0 | 0 = the item's main photo. |
+| `path` | `String` | required | Relative to the photos dir, forward slashes (`2026/11/<name>.jpg`); a `<name>_t.jpg` ~320px thumbnail must sit beside it. A source system's images (e.g. `varbinary` columns) must be exported to files first, downscaled to ≤1600px, EXIF stripped. |
+| `width`, `height`, `bytes` | `Int` | required | Of the full-size file. |
+| `sha256` | `String` | required | Hex digest of the full-size file. |
+| `source` | `String` | `CAMERA` \| `UPLOAD` \| `MIGRATED` | Use `MIGRATED` for imported photos. |
+| `createdById` | `String?` | | Null for migrated photos. |
+| `createdAt` | `DateTime` | | Preserve the original photo-taken date if known. |
 
 ### 4.8 `Sale`
 

@@ -219,14 +219,31 @@ model ItemHistory {
   @@index([timestamp]) // Reports > Day Detail's "Priced" list (PRICE_CHANGE entries by day)
 }
 
+// An item photo (Docs/cv-intake-design.md §5.1). The image itself is a JPEG file under
+// the photos directory (TEABOX_PHOTOS_DIR, next to the database when packaged — see
+// src/services/photos.service.ts), never in SQLite: `path` is relative to that dir and
+// the thumbnail sits beside it as `<name>_t.jpg`. Photos are uploaded while an intake
+// is still being filled in, so itemId is null until POST /items attaches them;
+// unattached photos older than a day are swept (startPhotoSweepTimer).
 model Photo {
-  id        String   @id @default(cuid())
-  itemId    String
-  url       String
-  source    String // "MANUAL" | "CV_STUB"
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  storeId     String
+  itemId      String?
+  role        String   @default("FRONT") // PHOTO_ROLES in src/lib/enums.ts: FRONT | LABEL | BACK | DETAIL | OTHER
+  sortOrder   Int      @default(0) // 0 = the item's main photo
+  path        String // relative to the photos dir, forward slashes: "2026/11/<id>.jpg"
+  width       Int
+  height      Int
+  bytes       Int
+  sha256      String
+  source      String   @default("CAMERA") // CAMERA | UPLOAD | MIGRATED
+  createdById String?
+  createdAt   DateTime @default(now())
 
-  item Item @relation(fields: [itemId], references: [id])
+  item Item? @relation(fields: [itemId], references: [id])
+
+  @@index([itemId, sortOrder])
+  @@index([storeId, itemId, createdAt])
 }
 
 model Sale {

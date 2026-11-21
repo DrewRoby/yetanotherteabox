@@ -1,6 +1,12 @@
 # Photo capture, vision suggestions & auto-intake — design
 
-Status: **draft for review (2026-11-20)**. Nothing here is built yet. It replaces the
+Status: **Phase A built (2026-11-20, branch `photo-capture`)**; Phases B–E not yet.
+What Phase A did differently from this draft: no server-side image library — the browser
+downscales and re-encodes, the server validates and strips metadata (a native module
+like `sharp` can't be bundled cleanly into the pkg exe); photos are served with
+`no-cache` + ETag rather than a long cache (a shared PC's browser cache isn't
+per-session); there's no `IntakeDraft`/`VisionJob` yet. Implementation notes:
+`server/CLAUDE.md` and `web/CLAUDE.md`, "Item photos". It replaces the
 "computer-vision stub" in the original build docs with a concrete plan. Read with
 root `CLAUDE.md`. The parts that matter most here are the one-active-role rule,
 `resolveIntakeAccountId`, the SKU/`itemNumber` invariant and the offline-first
@@ -521,10 +527,9 @@ For **Drew**:
 6. ~~Phone or tablet capture over the LAN, or a webcam on `localhost`?~~ Decided
    2026-11-20: a USB camera on `localhost`, preferably a document camera. Buy one and
    test it on ~20 real items first (§4.1a).
-7. Is the API key per shop (each install pays for itself) or yours, with a cap per
-   store?
-8. Phase A first, with suggestions only after the eval? That's the recommendation;
-   it costs a few weeks before anyone sees AI working.
+7. ~~Is the API key per shop or yours?~~ Answered 2026-11-20: a single family-run
+   shop, so Drew's own account and key (`ANTHROPIC_API_KEY` in `config.env`).
+8. ~~Phase A first?~~ Yes (2026-11-20); Phase A is built.
 
 ## 11a. External sources (provider and camera research, 2026-11-20)
 
