@@ -1,4 +1,5 @@
 dist-bin/
+server/var/
 node_modules/
 xxdetritus/
 *.BAK
