@@ -5,7 +5,14 @@ Status: **Phase A built (2026-11-20)**, **Phase B built (2026-12-05)**, both on 
 **style preset** (`STANDARD` / `LIBERTY`) rather than a free-form map; the "late
 suggestion" accept-on-item-page UI isn't built (late suggestions are still scored); the
 eval is `npm run vision:compare` plus live per-field match rates in Reports > Photo
-Suggestions. Not yet run against the real API (no key on the dev machine).
+Suggestions. No real-API result recorded yet (Drew has the key; it goes in `config.env`).
+**On hold (2026-12-05): now a nice-to-have.** Photo capture works (tested with the
+document camera), but using it at the shop needs physical setup first — a dedicated
+intake station with its own lighting and a purpose-made camera holder. Until that exists,
+intake runs without photos (both phases are optional; nothing depends on them). When
+resuming: merge `photo-capture` to `master` if not done, build the station, turn on Settings >
+Store > Photo suggestions, run `npm run vision:compare` once ~50 items are photographed,
+then decide on Phase C.
 What Phase A did differently from this draft: no server-side image library — the browser
 downscales and re-encodes, the server validates and strips metadata (a native module
 like `sharp` can't be bundled cleanly into the pkg exe); photos are served with
