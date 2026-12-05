@@ -57,6 +57,19 @@ itemsRouter.get("/categories", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER", "
   res.json(await listCategories(req.session!.storeId));
 });
 
+// Departments (subcategory) used in the last two years, most-used first — the intake
+// form's suggestion list. Same roles as intake.
+itemsRouter.get("/subcategories", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER", "EMPLOYEE", "CONSIGNOR", "BOOTH_OWNER"), async (req, res) => {
+  const rows = await prisma.item.groupBy({
+    by: ["subcategory"],
+    where: { storeId: req.session!.storeId, subcategory: { not: null }, intakeDate: { gte: new Date(Date.now() - 2 * 365 * 864e5) } },
+    _count: { _all: true },
+    orderBy: { _count: { subcategory: "desc" } },
+    take: 150,
+  });
+  res.json(rows.map((r) => r.subcategory));
+});
+
 itemsRouter.get("/:id", async (req, res) => {
   const item = await prisma.item.findFirst({
     where: { id: req.params.id, storeId: req.session!.storeId },

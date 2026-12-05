@@ -95,6 +95,12 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   Teabox with a live Liberty (the shop keeps using it until cutover) — one-way,
   idempotent, conflicts reported rather than overwritten; every applied run is a
   `SyncRun` row. Design + the recommended cloud path: `Docs/sync-design.md`.
+- **v0.2.5** (2026-12-05) — ported the shop-side piece of the `photo-capture` branch
+  (0.2.4, on hold) to `master` without any photo/vision code: intake has a
+  **Department** field (`Item.subcategory`, already accepted by `POST /items`) beside
+  Category, both with suggestion lists (`GET /items/categories`, new
+  `GET /items/subcategories`). Everything else on that branch is photos/suggestions and
+  stays there. 0.2.4 was skipped on `master` because that branch's exe already carries it.
 - **v0.2.3** (2026-11-20) — merged the Lost & Found / expiry / year-end work to
   `master`, then drafted `Docs/cv-intake-design.md` (photo capture, Claude-vision
   suggestions, auto-intake). Design only, no code yet. Profiling the dev DB for it showed

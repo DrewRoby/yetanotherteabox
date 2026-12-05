@@ -44,6 +44,7 @@ export function IntakePage() {
 
   const [description, setDescription] = useState("");
   const [category, setCategory] = useState("");
+  const [subcategory, setSubcategory] = useState(""); // the department (LADIES, MENS, KITCHEN…)
   const [brand, setBrand] = useState("");
   const [size, setSize] = useState("");
   const [price, setPrice] = useState("");
@@ -69,6 +70,16 @@ export function IntakePage() {
   const storeOwned =
     !isAccountScoped && !!selectedAccount && (selectedAccount.accountType === "STORE" || !!selectedAccount.isStoreAccount);
   const costed = COSTED_ACQUISITIONS.includes(acquired);
+
+  // Suggestion lists for the Category / Department boxes (Category's endpoint is staff-only;
+  // account-scoped roles just type).
+  const [categories, setCategories] = useState<string[]>([]);
+  const [departments, setDepartments] = useState<string[]>([]);
+  useEffect(() => {
+    if (!user) return;
+    api.get<string[]>("/items/subcategories").then(setDepartments).catch(() => undefined);
+    if (!isAccountScoped) api.get<string[]>("/items/categories").then(setCategories).catch(() => undefined);
+  }, [user, isAccountScoped]);
 
   async function handleCapture() {
     setCapturing(true);
@@ -102,6 +113,7 @@ export function IntakePage() {
         {
           description,
           category,
+          subcategory: subcategory || undefined,
           brand: brand || undefined,
           size: size || undefined,
           price: Number(price),
@@ -125,6 +137,7 @@ export function IntakePage() {
       setPrintedCount(null);
       setDescription("");
       setCategory("");
+      setSubcategory("");
       setBrand("");
       setSize("");
       setPrice("");
@@ -294,10 +307,20 @@ export function IntakePage() {
               className="w-full h-20 border border-ink p-2 bg-gray-50"
               placeholder="Vintage Levi's 501 Denim Jeans, Button Fly..."
             />
-            <div className="grid grid-cols-3 gap-4 mt-4">
+            <div className="grid grid-cols-2 gap-4 mt-4">
               <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-500">Category / Dept.</label>
-                <input value={category} onChange={(e) => setCategory(e.target.value)} className="w-full border border-ink p-2" />
+                <label className="block text-[10px] font-bold uppercase text-gray-500">Category</label>
+                <input value={category} onChange={(e) => setCategory(e.target.value)} className="w-full border border-ink p-2" list="intake-categories" />
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase text-gray-500">Department</label>
+                <input
+                  value={subcategory}
+                  onChange={(e) => setSubcategory(e.target.value)}
+                  className="w-full border border-ink p-2"
+                  list="intake-departments"
+                  placeholder="e.g. LADIES"
+                />
               </div>
               <div>
                 <label className="block text-[10px] font-bold uppercase text-gray-500">Brand</label>
@@ -308,6 +331,16 @@ export function IntakePage() {
                 <input value={size} onChange={(e) => setSize(e.target.value)} className="w-full border border-ink p-2" placeholder="e.g. M, 32x30" />
               </div>
             </div>
+            <datalist id="intake-categories">
+              {categories.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <datalist id="intake-departments">
+              {departments.map((d) => (
+                <option key={d} value={d} />
+              ))}
+            </datalist>
           </Card>
           <Card>
             <h3 className="text-xs uppercase font-bold mb-3">Price</h3>

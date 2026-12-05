@@ -306,7 +306,9 @@ dates pages two segments (dated rows, then undated) instead of `NULLS LAST`, whi
 defeats the index (~1s vs ~150ms on ~900k items). Only the per-row payout *number* is
 looked up, for the returned page. "Created" is `intakeDate` (a migrated item's
 `createdAt` is the migration day). `GET /items/categories` feeds the Inventory
-category dropdown. `GET /items` (plain array, capped) stays for Booth Owner Pricing.
+category dropdown and the intake Category suggestions; `GET /items/subcategories`
+(departments used in the last two years, most-used first, ≤150; intake roles incl.
+Consignor/Booth Owner) feeds the intake Department suggestions. `GET /items` (plain array, capped) stays for Booth Owner Pricing.
 `GET /accounts/:id` returns only `itemCount` and `payoutCount` — no items or payouts.
 
 **Account payouts** (`GET /:id/payouts?q=&from=&to=&page=&pageSize=`, default 5 per page,
