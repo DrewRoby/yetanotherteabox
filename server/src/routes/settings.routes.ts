@@ -12,6 +12,8 @@ import { testPrinterConnection } from "../adapters/printer";
 import { runHeartbeatSync } from "../adapters/cloudSync";
 import { ITEM_PREFIX_PATTERN } from "../lib/barcode";
 import { nextItemIdentity } from "../services/items.service";
+import { VISION_FIELD_STYLES, VISION_MODELS } from "../lib/enums";
+import { monthSpendMicros, visionSettings } from "../services/vision.service";
 
 export const settingsRouter = Router();
 settingsRouter.use(authenticate);
@@ -71,6 +73,42 @@ settingsRouter.put("/store", requireRole("SYSTEM_ADMIN", "OWNER"), async (req, r
     if (autoDonate) autoDonated = await runAutoDonate(storeId); // catch up now, not at the next hourly run
   }
   res.json({ ...(await storeSettings(storeId)), autoDonated });
+});
+
+// ---- Store: photo suggestions (view: Manager+, edit: Owner/Admin) ----
+// Docs/cv-intake-design.md §5.3. The API key itself is never stored here or shown —
+// it lives in the server's environment (config.env); this only reports whether one is set.
+settingsRouter.get("/vision", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER"), async (req, res) => {
+  const storeId = req.session!.storeId;
+  res.json({ ...(await visionSettings(storeId)), monthSpendMicros: await monthSpendMicros(storeId) });
+});
+
+const visionSettingsSchema = z.object({
+  enabled: z.boolean(),
+  model: z.enum(VISION_MODELS),
+  monthlyCapCents: z.number().int().min(0).max(1_000_000).nullable(),
+  fieldStyle: z.enum(VISION_FIELD_STYLES),
+});
+settingsRouter.put("/vision", requireRole("SYSTEM_ADMIN", "OWNER"), async (req, res) => {
+  const parsed = visionSettingsSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const storeId = req.session!.storeId;
+  const before = await visionSettings(storeId);
+  const { enabled, model, monthlyCapCents, fieldStyle } = parsed.data;
+  await prisma.store.update({
+    where: { id: storeId },
+    data: { visionEnabled: enabled, visionModel: model, visionMonthlyCapCents: monthlyCapCents, visionFieldStyle: fieldStyle },
+  });
+  if (enabled !== before.enabled) {
+    await recordAudit(req.session!, "Store", storeId, enabled ? "ENABLE_VISION" : "DISABLE_VISION", { model });
+  }
+  if (model !== before.model || monthlyCapCents !== before.monthlyCapCents || fieldStyle !== before.fieldStyle) {
+    await recordAudit(req.session!, "Store", storeId, "UPDATE_VISION", {
+      before: { model: before.model, monthlyCapCents: before.monthlyCapCents, fieldStyle: before.fieldStyle },
+      after: { model, monthlyCapCents, fieldStyle },
+    });
+  }
+  res.json({ ...(await visionSettings(storeId)), monthSpendMicros: await monthSpendMicros(storeId) });
 });
 
 // ---- Users & Permissions (Owner/Admin only) ----

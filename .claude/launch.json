@@ -33,6 +33,24 @@
       "port": 4001
     },
     {
+      "name": "server-alt-vision-stub",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set PORT=4001&& set TEABOX_VISION_STUB=demo&& npm run dev --prefix server"
+      ],
+      "port": 4001
+    },
+    {
+      "name": "server-alt-vision-offline",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": [
+        "/c",
+        "set PORT=4001&& set ANTHROPIC_API_KEY=offline-test&& set ANTHROPIC_BASE_URL=http://127.0.0.1:9&& npm run dev --prefix server"
+      ],
+      "port": 4001
+    },
+    {
       "name": "web-alt",
       "runtimeExecutable": "cmd",
       "runtimeArgs": [

@@ -1,4 +1,4 @@
-<!-- migration-spec-freshness: schema.prisma=d4ce12ce enums.ts=f95d3a7e -->
+<!-- migration-spec-freshness: schema.prisma=57f72a9d enums.ts=79a3fd7b -->
 # Teabox Consignment — Data Model Migration Spec (SQL Server source)
 
 Status: **living document**. Update this file whenever the Prisma schema
@@ -417,6 +417,7 @@ beyond `NOT NULL` and `UNIQUE`) / migration guidance.
 | `itemPrefix` / `itemStartNumber` | `String` / `Int` | defaults `"TBX"` / `1` | New Teabox items are tagged `<itemPrefix>-<number>`, numbered one past the store's highest `Item.itemNumber` but never below `itemStartNumber`. Set them so post-migration tags are visibly distinct from migrated ones — Hidden Treasures: `HT`, start `2000000` (`store.yaml` `items.startNumber: auto` = next round number above Liberty's highest `ITEM_ID`, 1,162,674). |
 | `location` | `String?` | optional | Free text, e.g. `"Springfield, IL"` in seed data — no structured address fields exist. If the source has structured address columns, concatenate; don't add columns without a schema migration. |
 | `createdAt` | `DateTime` | default now | Set to the source shop's actual founding/go-live date if known and meaningful for reporting; otherwise migration date is fine — nothing keys off it besides display. |
+| `autoDonate`, `visionEnabled`, `visionModel`, `visionMonthlyCapCents`, `visionFieldStyle` | | schema defaults | Shop settings changed in Settings > Store; leave at their defaults. `visionFieldStyle` = how the shop fills Description/Brand — `"LIBERTY"` matches Liberty data (brand in the description, item type in Brand), but it's a setting, not migrated data. |
 
 One `Store` row per physical location (§2).
 
@@ -653,6 +654,11 @@ Teabox's own record of tag print runs (Reports > Print Queues): one `PrintJob` p
 run, one `PrintJobItem` per tag with a snapshot of what was printed. **Don't migrate
 anything into these** — no source system's print history maps onto them, and the app
 creates them itself.
+
+### 4.13 `VisionJob`
+
+One photo-suggestion request (`server/src/services/vision.service.ts`). **Don't migrate
+anything into it** — it's Teabox's own log of model calls, spend and suggestion accuracy.
 
 ## 5. Cross-entity invariants to validate post-load
 

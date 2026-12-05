@@ -20,6 +20,8 @@ import { settingsRouter } from "./routes/settings.routes";
 import { auditRouter } from "./routes/audit.routes";
 import { photosRouter } from "./routes/photos.routes";
 import { startPhotoSweepTimer } from "./services/photos.service";
+import { visionRouter } from "./routes/vision.routes";
+import { startVisionWorker } from "./services/vision.service";
 
 const app = express();
 
@@ -56,6 +58,7 @@ app.use("/api/reports", reportsRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/audit", auditRouter);
 app.use("/api/photos", photosRouter);
+app.use("/api/vision", visionRouter);
 
 // The packaged executable and any `npm run build`-then-serve deployment ship the
 // built web client under server/public/ (see scripts/build-linux.sh). In normal dev,
@@ -98,6 +101,7 @@ async function start() {
     console.log(`Teabox listening on ${url}`);
     startAutoDonateTimer(); // expired consignments → DONATED, for stores with autoDonate on
     startPhotoSweepTimer(); // photos from intakes that were never saved
+    startVisionWorker(); // photo suggestions queued while offline, or left mid-call by a restart
     if (host !== "127.0.0.1" && host !== "localhost") {
       console.warn(
         `\nWARNING: bound to ${host}, reachable from other devices on the network over plain HTTP.\n` +

@@ -65,6 +65,27 @@ export const PHOTO_ROLES = ["FRONT", "LABEL", "BACK", "DETAIL", "OTHER"] as cons
 export type PhotoRole = (typeof PHOTO_ROLES)[number];
 export const PHOTO_SOURCES = ["CAMERA", "UPLOAD"] as const; // "MIGRATED" is for import tools only
 
+// Photo suggestions (src/services/vision.service.ts). Models a store may pick in
+// Settings > Store; Haiku is the default (Docs/cv-intake-design.md §5.3a). Prices are
+// US$ per million tokens, for the spend estimate and monthly cap only — the bill is
+// Anthropic's. cacheRead is ~10% of input, cacheWrite 125%.
+export const VISION_MODELS = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"] as const;
+export type VisionModel = (typeof VISION_MODELS)[number];
+export const VISION_MODEL_PRICES: Record<VisionModel, { input: number; output: number; cacheRead: number; cacheWrite: number }> = {
+  "claude-haiku-5-5": { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+  "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+};
+// How the shop fills its fields. LIBERTY = Hidden Treasures' Liberty habit: Description
+// starts with the brand, the Brand field holds the item type ("Top"), Department
+// (subcategory) holds LADIES/MENS/etc.
+export const VISION_FIELD_STYLES = ["STANDARD", "LIBERTY"] as const;
+export type VisionFieldStyle = (typeof VISION_FIELD_STYLES)[number];
+export const VISION_JOB_STATUSES = ["QUEUED", "RUNNING", "DONE", "FAILED", "SKIPPED"] as const;
+// The intake fields a suggestion can fill (Item columns).
+export const VISION_FIELDS = ["description", "category", "subcategory", "brand", "size"] as const;
+export type VisionField = (typeof VISION_FIELDS)[number];
+
 // Item.auditLabel —Inventory Audit classifications (src/services/inventoryAudit.service.ts).
 // Applying a label: KEEP → nothing; EXPIRED_TO_STORE → item moves to the store's own
 // account; DONATE → DONATED; RETURN → RETURNED; WRITE_OFF → DISPOSED.

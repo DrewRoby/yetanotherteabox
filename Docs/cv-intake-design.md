@@ -1,6 +1,11 @@
 # Photo capture, vision suggestions & auto-intake — design
 
-Status: **Phase A built (2026-11-20, branch `photo-capture`)**; Phases B–E not yet.
+Status: **Phase A built (2026-11-20)**, **Phase B built (2026-12-05)**, both on branch
+`photo-capture`; Phases C–E not yet. Phase B as built: field mapping is a per-store
+**style preset** (`STANDARD` / `LIBERTY`) rather than a free-form map; the "late
+suggestion" accept-on-item-page UI isn't built (late suggestions are still scored); the
+eval is `npm run vision:compare` plus live per-field match rates in Reports > Photo
+Suggestions. Not yet run against the real API (no key on the dev machine).
 What Phase A did differently from this draft: no server-side image library — the browser
 downscales and re-encodes, the server validates and strips metadata (a native module
 like `sharp` can't be bundled cleanly into the pkg exe); photos are served with

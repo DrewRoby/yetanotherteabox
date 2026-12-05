@@ -9,6 +9,7 @@ import { IntakeAccountError, nextItemIdentity, resolveIntakeAccountId } from "..
 import { itemListQuerySchema, listCategories, listItems } from "../services/itemList.service";
 import { loadPrintableItems, printItemsAsJob } from "../services/printJobs.service";
 import { PhotoError, attachIntakePhotos, deletePhotoFiles } from "../services/photos.service";
+import { linkJobToItem } from "../services/vision.service";
 import { parseTagNumber } from "../lib/barcode";
 import { FlipError, flipReason, flipToStore } from "../services/expiry.service";
 
@@ -57,6 +58,19 @@ itemsRouter.get("/categories", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER", "
   res.json(await listCategories(req.session!.storeId));
 });
 
+// Departments (subcategory) used in the last two years, most-used first — the intake
+// form's suggestion list. Same roles as intake.
+itemsRouter.get("/subcategories", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER", "EMPLOYEE", "CONSIGNOR", "BOOTH_OWNER"), async (req, res) => {
+  const rows = await prisma.item.groupBy({
+    by: ["subcategory"],
+    where: { storeId: req.session!.storeId, subcategory: { not: null }, intakeDate: { gte: new Date(Date.now() - 2 * 365 * 864e5) } },
+    _count: { _all: true },
+    orderBy: { _count: { subcategory: "desc" } },
+    take: 150,
+  });
+  res.json(rows.map((r) => r.subcategory));
+});
+
 itemsRouter.get("/:id", async (req, res) => {
   const item = await prisma.item.findFirst({
     where: { id: req.params.id, storeId: req.session!.storeId },
@@ -101,6 +115,10 @@ const intakeSchema = z.object({
   accountId: z.string().nullable().optional(),
   // Photos uploaded during this intake (POST /photos), main photo first.
   photoIds: z.array(z.string()).max(12).optional(),
+  // The photo-suggestion job behind this intake, and which fields the page filled from
+  // it — scored against what was saved (services/vision.service.ts linkJobToItem).
+  visionJobId: z.string().optional(),
+  visionApplied: z.array(z.string()).max(10).optional(),
 });
 
 // Item Intake. accountId resolution follows resolveIntakeAccountId's rules — see
@@ -177,6 +195,11 @@ itemsRouter.post("/", async (req, res) => {
   if (item instanceof PhotoError) return res.status(item.status).json({ error: item.message });
 
   await recordAudit(req.session!, "Item", item.id, "INTAKE", { accountId, sku: item.sku, photos: parsed.data.photoIds?.length ?? 0 });
+  if (parsed.data.visionJobId) {
+    await linkJobToItem(req.session!, parsed.data.visionJobId, item.id, parsed.data.visionApplied ?? []).catch((err) =>
+      console.error("Could not link photo suggestion to item", err)
+    );
+  }
   res.status(201).json({ item });
 });
 

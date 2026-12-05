@@ -28,7 +28,12 @@ export function SettingsPage() {
       </nav>
       <div className="flex-1 p-8 overflow-y-auto">
         {tab === "Profile" && <ProfileTab />}
-        {tab === "Store" && <StoreTab canEdit={isAdmin} />}
+        {tab === "Store" && (
+          <div className="flex flex-col gap-6">
+            <StoreTab canEdit={isAdmin} />
+            <PhotoSuggestionsCard canEdit={isAdmin} />
+          </div>
+        )}
         {tab === "Users & Permissions" && isAdmin && <UsersTab />}
         {tab === "Notifications" && <NotificationsTab />}
         {tab === "Hardware" && <HardwareTab />}
@@ -201,6 +206,140 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
             Save
           </Button>
           {saved && <p className="text-crimson text-sm mt-2">{saved}</p>}
+          {error && <p className="text-crimson text-sm mt-2">{error}</p>}
+        </>
+      ) : (
+        <p className="text-xs text-gray-500">Only an Owner or Admin can change these settings.</p>
+      )}
+    </Card>
+  );
+}
+
+interface VisionSettings {
+  enabled: boolean;
+  model: string;
+  monthlyCapCents: number | null;
+  fieldStyle: "STANDARD" | "LIBERTY";
+  credentials: boolean; // the server has an Anthropic API key (config.env)
+  stub: boolean;
+  monthSpendMicros: number;
+}
+
+// Rough per-item cost at ~1.5 photos, from Docs/cv-intake-design.md §5.3 — the Photo
+// Suggestions report shows what it really costs.
+const VISION_MODEL_OPTIONS = [
+  { id: "claude-haiku-5-5", label: "Claude Haiku 5.5 — fastest, about $0.001 per item" },
+  { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5 — about $0.02 per item" },
+  { id: "claude-opus-5-5", label: "Claude Opus 5.5 — most capable, about $0.04 per item" },
+];
+
+// Photo suggestions at intake (server: settings.routes.ts /settings/vision). The API key
+// is never entered here — it goes in the server's config.env.
+function PhotoSuggestionsCard({ canEdit }: { canEdit: boolean }) {
+  const [s, setS] = useState<VisionSettings | null>(null);
+  const [draft, setDraft] = useState<{ enabled: boolean; model: string; cap: string; fieldStyle: "STANDARD" | "LIBERTY" } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  function load(next: VisionSettings) {
+    setS(next);
+    setDraft({
+      enabled: next.enabled,
+      model: next.model,
+      cap: next.monthlyCapCents == null ? "" : (next.monthlyCapCents / 100).toFixed(2),
+      fieldStyle: next.fieldStyle,
+    });
+  }
+  useEffect(() => {
+    api.get<VisionSettings>("/settings/vision").then(load).catch(() => undefined);
+  }, []);
+  if (!s || !draft) return null;
+  const capValid = draft.cap === "" || (Number(draft.cap) >= 0 && Number.isFinite(Number(draft.cap)));
+  const set = (patch: Partial<typeof draft>) => {
+    setDraft({ ...draft, ...patch });
+    setMsg(null);
+  };
+
+  return (
+    <Card className="max-w-lg">
+      <h2 className="font-bold uppercase text-sm mb-1">Photo suggestions</h2>
+      <p className="text-xs text-gray-500 mb-4">
+        At intake, photos are sent to Claude, which suggests the tag description, category, department, brand and size. Clerks
+        check the suggestions before saving. Photos leave the shop only while this is on.
+      </p>
+      {!s.credentials && (
+        <p className="text-xs text-crimson mb-3">
+          {s.stub
+            ? "Test mode (TEABOX_VISION_STUB): no real calls are made."
+            : "Not set up on this server yet: add ANTHROPIC_API_KEY to config.env next to teabox.exe and restart it."}
+        </p>
+      )}
+      <label className="flex items-center gap-2 text-sm mb-4">
+        <input type="checkbox" checked={draft.enabled} disabled={!canEdit} onChange={(e) => set({ enabled: e.target.checked })} />
+        <span>Suggest fields from photos at intake</span>
+      </label>
+      <label className="block text-xs font-bold uppercase mb-1">Model</label>
+      <select
+        value={draft.model}
+        disabled={!canEdit}
+        onChange={(e) => set({ model: e.target.value })}
+        className="w-full border border-ink p-2 mb-4 bg-white disabled:bg-gray-100"
+      >
+        {VISION_MODEL_OPTIONS.map((m) => (
+          <option key={m.id} value={m.id}>
+            {m.label}
+          </option>
+        ))}
+      </select>
+      <label className="block text-xs font-bold uppercase mb-1">How this shop fills its fields</label>
+      <select
+        value={draft.fieldStyle}
+        disabled={!canEdit}
+        onChange={(e) => set({ fieldStyle: e.target.value as "STANDARD" | "LIBERTY" })}
+        className="w-full border border-ink p-2 mb-1 bg-white disabled:bg-gray-100"
+      >
+        <option value="LIBERTY">Liberty habit — description starts with the brand; Brand field holds the item type</option>
+        <option value="STANDARD">Standard — Brand field holds the brand</option>
+      </select>
+      <p className="text-xs text-gray-500 mb-4">Suggestions follow this, so they land in the fields the way staff already use them.</p>
+      <label className="block text-xs font-bold uppercase mb-1">Monthly spending cap (US$)</label>
+      <input
+        type="number"
+        min="0"
+        step="1"
+        value={draft.cap}
+        disabled={!canEdit}
+        onChange={(e) => set({ cap: e.target.value })}
+        placeholder="No cap"
+        className="w-40 border border-ink p-2 mb-1 disabled:bg-gray-100"
+      />
+      <p className="text-xs text-gray-500 mb-4">
+        Estimated this month: ${(s.monthSpendMicros / 1e6).toFixed(2)}. Past the cap, intake keeps working without suggestions until
+        next month.
+      </p>
+      {canEdit ? (
+        <>
+          <Button
+            disabled={!capValid}
+            onClick={async () => {
+              setError(null);
+              try {
+                const next = await api.put<VisionSettings>("/settings/vision", {
+                  enabled: draft.enabled,
+                  model: draft.model,
+                  monthlyCapCents: draft.cap === "" ? null : Math.round(Number(draft.cap) * 100),
+                  fieldStyle: draft.fieldStyle,
+                });
+                load(next);
+                setMsg("Saved.");
+              } catch (err) {
+                setError(err instanceof ApiError ? err.message : "Could not save.");
+              }
+            }}
+          >
+            Save
+          </Button>
+          {msg && <p className="text-crimson text-sm mt-2">{msg}</p>}
           {error && <p className="text-crimson text-sm mt-2">{error}</p>}
         </>
       ) : (
