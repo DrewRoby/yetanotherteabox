@@ -9,6 +9,7 @@ export interface Metrics {
   itemsAdded: number;
   payouts: number;
   payoutCount: number;
+  markdownMargin: number; // Colored Tag Mode: kept by the store, Σ (salePrice − consignorPrice) × split
 }
 
 export const money = (v: number) =>

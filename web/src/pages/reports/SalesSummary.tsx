@@ -38,6 +38,7 @@ const MEASURES: {
   { label: "Avg Transaction", value: avgTicket, fmt: money },
   { label: "Inventory Added", value: (m) => m.inventoryAdded, fmt: money, sub: (m) => `${count(m.itemsAdded)} items` },
   { label: "Payouts", value: (m) => m.payouts, fmt: money, sub: (m) => `${count(m.payoutCount)} paid` },
+  { label: "Markdown Margin", value: (m) => m.markdownMargin, fmt: money, sub: () => "Colored Tag Mode" },
 ];
 
 // Reports > Daily Sales Summary: day / week-to-date / year-to-date, each against last
@@ -217,8 +218,9 @@ function sumMetrics(rows: Metrics[]): Metrics {
       itemsAdded: t.itemsAdded + m.itemsAdded,
       payouts: t.payouts + m.payouts,
       payoutCount: t.payoutCount + m.payoutCount,
+      markdownMargin: t.markdownMargin + m.markdownMargin,
     }),
-    { transactions: 0, itemsSold: 0, grossSales: 0, inventoryAdded: 0, itemsAdded: 0, payouts: 0, payoutCount: 0 }
+    { transactions: 0, itemsSold: 0, grossSales: 0, inventoryAdded: 0, itemsAdded: 0, payouts: 0, payoutCount: 0, markdownMargin: 0 }
   );
 }
 

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { api, ApiError } from "../api/client";
 import { Button, Card } from "../components/Card";
 import { itemNo } from "../lib/itemNumber";
+import { type ItemPricing, shopperLabel } from "../lib/coloredTags";
 
 // Lazy: pulls in the @zxing/browser decoder, which is sizable and only needed once
 // someone actually opens the camera scanner.
@@ -13,7 +14,10 @@ interface CartItem {
   itemNo: string; // "<account#>-<item#>" (or the SKU when an item has none)
   description: string;
   accountName: string;
-  price: number;
+  price: number; // what this line charges: the shopper price, or the cashier's override
+  expectedPrice: number; // the shopper price (Colored Tag Mode) or tag price
+  tagPrice: number;
+  pricingNote: string | null; // shopperLabel() — markdown / expired note
 }
 
 interface SearchResult {
@@ -24,6 +28,7 @@ interface SearchResult {
   description: string;
   price: number;
   account: { name: string };
+  pricing?: ItemPricing; // absent on a just-flipped item (store stock: tag price)
 }
 type PosItem = SearchResult;
 
@@ -88,6 +93,7 @@ export function PosPage() {
 
   async function handleScan(e: React.FormEvent) {
     e.preventDefault();
+    if (!scanCode.trim()) return;
     await lookupCode(scanCode);
     setScanCode("");
   }
@@ -111,7 +117,29 @@ export function PosPage() {
   }
 
   function addToCart(item: PosItem) {
-    setCart((c) => [...c, { itemId: item.id, sku: item.sku, itemNo: itemNo(item), description: item.description, accountName: item.account.name, price: item.price }]);
+    // Colored Tag Mode: charge the shopper's markdown price (server-computed); the
+    // consignor's lower price is the server's business at checkout.
+    const expected = item.pricing?.shopperPrice ?? item.price;
+    setCart((c) => [
+      ...c,
+      {
+        itemId: item.id,
+        sku: item.sku,
+        itemNo: itemNo(item),
+        description: item.description,
+        accountName: item.account.name,
+        price: expected,
+        expectedPrice: expected,
+        tagPrice: item.price,
+        pricingNote: item.pricing ? shopperLabel(item.pricing) : null,
+      },
+    ]);
+  }
+
+  // Cashier's price override (a discount at their discretion — e.g. an expired
+  // consignment, which is back at full price). Audited server-side as PRICE_OVERRIDE.
+  function setLinePrice(itemId: string, price: number) {
+    setCart((c) => c.map((i) => (i.itemId === itemId ? { ...i, price } : i)));
   }
 
   function removeFromCart(itemId: string) {
@@ -177,7 +205,7 @@ export function PosPage() {
             <thead>
               <tr>
                 <th className="text-left p-3 border-b-2 border-gold text-xs uppercase">Item Details</th>
-                <th className="p-3 border-b-2 border-gold text-xs uppercase w-24">Price</th>
+                <th className="p-3 border-b-2 border-gold text-xs uppercase w-32">Price</th>
                 <th className="p-3 border-b-2 border-gold w-10" />
               </tr>
             </thead>
@@ -189,8 +217,23 @@ export function PosPage() {
                     <span className="text-[10px] text-gray-500">
                       Item # {item.itemNo} <span className="text-gold font-bold">|</span> {item.accountName}
                     </span>
+                    {item.pricingNote && (
+                      <span className="block text-[11px] font-bold text-crimson">
+                        {item.pricingNote}
+                        {item.expectedPrice !== item.tagPrice && (
+                          <span className="font-normal text-gray-500"> (tag ${item.tagPrice.toFixed(2)})</span>
+                        )}
+                      </span>
+                    )}
                   </td>
-                  <td className="p-3">${item.price.toFixed(2)}</td>
+                  <td className="p-3">
+                    <PriceCell
+                      price={item.price}
+                      expected={item.expectedPrice}
+                      onChange={(p) => setLinePrice(item.itemId, p)}
+                      onDone={focusScanInput}
+                    />
+                  </td>
                   <td className="p-3 text-crimson cursor-pointer text-center" onClick={() => removeFromCart(item.itemId)}>
                     ✕
                   </td>
@@ -312,11 +355,98 @@ function SearchModal({
                   Item # {itemNo(r)} · {r.account.name}
                 </div>
               </div>
-              <div className="font-bold">${r.price.toFixed(2)}</div>
+              <div className="text-right">
+                <div className="font-bold">${(r.pricing?.shopperPrice ?? r.price).toFixed(2)}</div>
+                {r.pricing && r.pricing.shopperPrice !== r.price && (
+                  <div className="text-[10px] text-gray-500 line-through">${r.price.toFixed(2)}</div>
+                )}
+              </div>
             </button>
           ))}
         </div>
       </Card>
     </div>
+  );
+}
+
+// A cart line's price: shows the expected price; click to override (Enter or leaving the
+// field keeps it, Escape reverts). Overridden lines show the expected price struck out.
+function PriceCell({
+  price,
+  expected,
+  onChange,
+  onDone,
+}: {
+  price: number;
+  expected: number;
+  onChange: (price: number) => void;
+  onDone: () => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState("");
+  const overridden = Math.abs(price - expected) >= 0.005;
+
+  function commit() {
+    const value = Math.round(Number(draft) * 100) / 100;
+    if (Number.isFinite(value) && value > 0) onChange(value);
+    setEditing(false);
+    onDone();
+  }
+
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        type="number"
+        step="0.01"
+        min="0.01"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          // preventDefault: commit() moves focus to the scan input, and the Enter
+          // would otherwise go on to submit its (empty) form.
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit();
+          }
+          if (e.key === "Escape") {
+            e.preventDefault();
+            setEditing(false);
+            onDone();
+          }
+        }}
+        className="w-24 border border-crimson p-1 text-right"
+        aria-label="Override price"
+      />
+    );
+  }
+  return (
+    <button
+      type="button"
+      title="Change this line's price"
+      onClick={() => {
+        setDraft(price.toFixed(2));
+        setEditing(true);
+      }}
+      className="text-left hover:text-crimson"
+    >
+      ${price.toFixed(2)}
+      {overridden && (
+        <span className="block text-[10px] text-gray-500">
+          <span className="line-through">${expected.toFixed(2)}</span>{" "}
+          <span
+            className="underline cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              onChange(expected);
+              onDone();
+            }}
+          >
+            undo
+          </span>
+        </span>
+      )}
+    </button>
   );
 }

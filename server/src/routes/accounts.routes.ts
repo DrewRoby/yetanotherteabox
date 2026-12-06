@@ -8,6 +8,7 @@ import { recordAudit, recordAuditMany } from "../lib/audit";
 import { ACCOUNT_TYPES, BALANCE_BEARING_ACCOUNT_TYPES, ITEM_STATUSES, type AccountType } from "../lib/enums";
 import { itemListQuerySchema, listItems } from "../services/itemList.service";
 import {
+  creditBasisOf,
   createNumberedAccount,
   generatePaidPayout,
   isBalanceBearing,
@@ -204,12 +205,15 @@ accountsRouter.get(
                 price: true,
               },
             },
-            sale: { select: { id: true, saleDate: true, salePrice: true } },
+            sale: { select: { id: true, saleDate: true, salePrice: true, consignorPrice: true } },
           },
         },
       },
     });
     if (!payout) return res.status(404).json({ error: "Payout not found" });
+    // Lines show the price the consignor's credit was figured on (Colored Tag Mode —
+    // same as payout statements, services/payoutReport.service.ts).
+    for (const l of payout.lines) if (l.sale) l.sale.salePrice = creditBasisOf(l.sale);
     // Chronological by sale where there is one; unattached lines (adjustments) last.
     payout.lines.sort(
       (a, b) =>

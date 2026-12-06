@@ -3,7 +3,7 @@ import { prisma } from "../lib/prisma";
 import { parseTagNumber } from "../lib/barcode";
 import type { SessionClaims } from "../lib/jwt";
 import { recordAuditMany } from "../lib/audit";
-import { consignorShareOf, isBalanceBearing } from "./accounts.service";
+import { consignorShareOf, creditBasisOf, isBalanceBearing } from "./accounts.service";
 
 // HOLDING accounts — Lost & Found (Hidden Treasures: Liberty client 101550, account
 // 2834). Someone with an account drops off goods without marking them as theirs; the
@@ -40,7 +40,7 @@ interface HeldItem {
   intakeDate: Date;
   soldAt: Date | null;
   consignorPercent: number | null;
-  sales: { salePrice: number; saleDate: Date }[]; // only the claimable ones
+  sales: { salePrice: number; consignorPrice: number | null; saleDate: Date }[]; // only the claimable ones
 }
 
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -56,8 +56,8 @@ async function heldItems(db: Prisma.TransactionClient, accountId: string, only?:
      WHERE i."accountId" = ?1 AND i."status" IN ('AVAILABLE','PENDING','SOLD')`,
     accountId
   );
-  const sales = await db.$queryRawUnsafe<{ itemId: string; salePrice: unknown; saleDate: unknown }[]>(
-    `SELECT s."itemId", s."salePrice", s."saleDate"
+  const sales = await db.$queryRawUnsafe<{ itemId: string; salePrice: unknown; consignorPrice: unknown; saleDate: unknown }[]>(
+    `SELECT s."itemId", s."salePrice", s."consignorPrice", s."saleDate"
      FROM "Item" i JOIN "Sale" s ON s."itemId" = i."id"
      WHERE i."accountId" = ?1 AND i."status" = 'SOLD' AND s."salePrice" > 0
        AND NOT EXISTS (SELECT 1 FROM "PayoutLine" pl WHERE pl."saleId" = s."id")`,
@@ -66,7 +66,7 @@ async function heldItems(db: Prisma.TransactionClient, accountId: string, only?:
   const salesByItem = new Map<string, HeldItem["sales"]>();
   for (const s of sales) {
     const list = salesByItem.get(s.itemId) ?? [];
-    list.push({ salePrice: Number(s.salePrice), saleDate: date(s.saleDate)! });
+    list.push({ salePrice: Number(s.salePrice), consignorPrice: num(s.consignorPrice), saleDate: date(s.saleDate)! });
     salesByItem.set(s.itemId, list);
   }
   const wanted = only ? new Set(only) : null;
@@ -115,7 +115,7 @@ function matches(i: HeldItem, query: Pick<UnclaimedQuery, "q" | "show" | "soldBe
 export async function listUnclaimed(account: { id: string; splitPercent: number | null }, query: UnclaimedQuery) {
   const all = await heldItems(prisma, account.id);
   const share = (i: HeldItem) =>
-    roundCents(i.sales.reduce((t, s) => t + consignorShareOf(s.salePrice, i.consignorPercent ?? account.splitPercent), 0));
+    roundCents(i.sales.reduce((t, s) => t + consignorShareOf(creditBasisOf(s), i.consignorPercent ?? account.splitPercent), 0));
   const gross = (i: HeldItem) => roundCents(i.sales.reduce((t, s) => t + s.salePrice, 0));
 
   const totals = { soldCount: 0, soldGross: 0, soldEstShare: 0, floorCount: 0, floorRetail: 0 };
@@ -206,7 +206,7 @@ export async function claimHeldItems(
         id: i.id,
         sold: i.status === "SOLD",
         credit: bearing
-          ? roundCents(i.sales.reduce((t, s) => t + consignorShareOf(s.salePrice, i.consignorPercent ?? target.splitPercent), 0))
+          ? roundCents(i.sales.reduce((t, s) => t + consignorShareOf(creditBasisOf(s), i.consignorPercent ?? target.splitPercent), 0))
           : 0,
       }));
       const credited = roundCents(perItem.reduce((t, p) => t + p.credit, 0));

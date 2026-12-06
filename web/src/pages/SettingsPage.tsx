@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../api/client";
+import type { ConsignorStep, ShopperStep } from "../lib/coloredTags";
 import { useAuth } from "../auth/AuthContext";
 import { ROLES, ROLE_LABELS, type Role } from "../auth/roles";
 import { Button, Card } from "../components/Card";
@@ -82,6 +83,10 @@ interface StoreSettings {
   nextSku: string;
   autoDonate: boolean;
   autoDonated?: number; // PUT only: items donated right away when the switch was turned on
+  coloredTagMode: boolean;
+  shopperMarkdowns: ShopperStep[];
+  consignorMarkdowns: ConsignorStep[];
+  consignmentDays: number;
 }
 
 // Item numbering: new items get "<prefix>-<number>", numbered one past the store's
@@ -92,6 +97,10 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
   const [prefix, setPrefix] = useState("");
   const [start, setStart] = useState("");
   const [autoDonate, setAutoDonate] = useState(false);
+  const [days, setDays] = useState("");
+  const [coloredTagMode, setColoredTagMode] = useState(false);
+  const [shopperSteps, setShopperSteps] = useState<StepDraft[]>([]);
+  const [consignorSteps, setConsignorSteps] = useState<StepDraft[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
@@ -100,6 +109,10 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
     setPrefix(next.itemPrefix);
     setStart(String(next.itemStartNumber));
     setAutoDonate(next.autoDonate);
+    setDays(String(next.consignmentDays));
+    setColoredTagMode(next.coloredTagMode);
+    setShopperSteps(next.shopperMarkdowns.map((s) => ({ when: String(s.months), percentOff: String(s.percentOff) })));
+    setConsignorSteps(next.consignorMarkdowns.map((s) => ({ when: String(s.days), percentOff: String(s.percentOff) })));
   }
   useEffect(() => {
     api.get<StoreSettings>("/settings/store").then(load);
@@ -110,6 +123,12 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
   const startValid = Number.isInteger(startNumber) && startNumber > 0;
   const prefixValid = /^[A-Z0-9]{1,8}$/.test(prefix);
   const startBelowExisting = startValid && startNumber <= settings.highestItemNumber;
+  const shopperParsed = parseShopper(shopperSteps);
+  const consignorParsed = parseConsignor(consignorSteps);
+  const stepsValid = shopperParsed !== null && consignorParsed !== null;
+  const daysNumber = Number(days);
+  const daysValid = days.trim() !== "" && Number.isInteger(daysNumber) && daysNumber >= 1 && daysNumber <= 3650;
+  const periodLabel = daysValid ? daysNumber : settings.consignmentDays; // what the text below describes
 
   return (
     <Card className="max-w-lg">
@@ -159,6 +178,24 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
       </p>
 
       <h3 className="font-bold uppercase text-xs mb-1 mt-6">Unsold consignments</h3>
+      <label className="block text-xs font-bold uppercase mb-1">Consignment period (days)</label>
+      <input
+        type="number"
+        min="1"
+        max="3650"
+        value={days}
+        disabled={!canEdit}
+        onChange={(e) => {
+          setDays(e.target.value);
+          setSaved(null);
+        }}
+        className="w-24 border border-ink p-2 mb-1 disabled:bg-gray-100"
+      />
+      {!daysValid && <p className="text-crimson text-xs mb-2">Use a whole number of days (1–3650).</p>}
+      <p className="text-xs text-gray-500 mb-3">
+        Unsold this long after intake, a consignment has expired and is the store's — Inventory Audit counts it as expired, it
+        can be flipped to store inventory, and Colored Tag Mode puts it back at full price.
+      </p>
       <label className="flex items-start gap-2 text-sm mb-1">
         <input
           type="checkbox"
@@ -170,17 +207,70 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
             setSaved(null);
           }}
         />
-        <span>Donate automatically after 90 days</span>
+        <span>Donate automatically after {periodLabel} days</span>
       </label>
       <p className="text-xs text-gray-500 mb-4">
-        Consignments still unsold 90 days after intake are marked Donated on their own. If one is still on the floor, flip it to
+        Consignments still unsold {periodLabel} days after intake are marked Donated on their own. If one is still on the floor, flip it to
         store inventory from its item page — or just scan it at the register, which offers to.
-        {autoDonate && !settings.autoDonate && " Turning this on donates everything already past 90 days when you save."}
+        {autoDonate && !settings.autoDonate && ` Turning this on donates everything already past ${periodLabel} days when you save.`}
+        {autoDonate && settings.autoDonate && daysValid && daysNumber < settings.consignmentDays &&
+          ` Shortening the period donates everything already past ${daysNumber} days when you save.`}
       </p>
+      <h3 className="font-bold uppercase text-xs mb-1 mt-6">Colored Tag Mode</h3>
+      <label className="flex items-start gap-2 text-sm mb-1">
+        <input
+          type="checkbox"
+          className="mt-1"
+          checked={coloredTagMode}
+          disabled={!canEdit}
+          onChange={(e) => {
+            setColoredTagMode(e.target.checked);
+            setSaved(null);
+          }}
+        />
+        <span>Mark consignments down on two schedules</span>
+      </label>
+      <p className="text-xs text-gray-500 mb-3">
+        The shopper's discount (the colored tag) counts whole months from the 1st of the month after intake, so a color steps
+        down all at once. The consignor's split is figured on their own schedule, counted in days from intake. The register
+        charges the shopper price and records both. After {settings.consignmentDays} days a consignment is the store's and
+        goes back to full price; any discount then is the cashier's call. The tag colors themselves aren't tracked here.
+      </p>
+      {(coloredTagMode || settings.coloredTagMode) && (
+        <>
+          <div className="flex gap-6 mb-2">
+            <StepEditor
+              title="Shopper"
+              unit="months after the 1st"
+              steps={shopperSteps}
+              disabled={!canEdit}
+              onChange={(next) => {
+                setShopperSteps(next);
+                setSaved(null);
+              }}
+            />
+            <StepEditor
+              title="Consignor"
+              unit="days after intake"
+              steps={consignorSteps}
+              disabled={!canEdit}
+              onChange={(next) => {
+                setConsignorSteps(next);
+                setSaved(null);
+              }}
+            />
+          </div>
+          {!stepsValid && <p className="text-crimson text-xs mb-2">Each step needs a whole number and a 0–100% discount.</p>}
+          {shopperParsed && consignorParsed && (
+            <ScheduleExample shopper={shopperParsed} consignor={consignorParsed} consignmentDays={settings.consignmentDays} />
+          )}
+        </>
+      )}
+
       {canEdit ? (
         <>
           <Button
-            disabled={!prefixValid || !startValid}
+            disabled={!prefixValid || !startValid || !stepsValid || !daysValid}
             onClick={async () => {
               setError(null);
               try {
@@ -188,6 +278,10 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
                   itemPrefix: prefix,
                   itemStartNumber: startNumber,
                   autoDonate,
+                  consignmentDays: daysNumber,
+                  coloredTagMode,
+                  ...(shopperParsed ? { shopperMarkdowns: shopperParsed } : {}),
+                  ...(consignorParsed ? { consignorMarkdowns: consignorParsed } : {}),
                 });
                 load(next);
                 setSaved(
@@ -207,6 +301,127 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
         <p className="text-xs text-gray-500">Only an Owner or Admin can change these settings.</p>
       )}
     </Card>
+  );
+}
+
+// ---- Colored Tag Mode schedule editing ----
+interface StepDraft {
+  when: string; // months (shopper) or days (consignor)
+  percentOff: string;
+}
+
+// Null when any row is invalid; steps come back sorted by when.
+function parseDrafts(drafts: StepDraft[], max: number): { when: number; percentOff: number }[] | null {
+  if (drafts.some((d) => d.when.trim() === "" || d.percentOff.trim() === "")) return null;
+  const out = drafts.map((d) => ({ when: Number(d.when), percentOff: Number(d.percentOff) }));
+  const ok = out.every(
+    (s) =>
+      Number.isInteger(s.when) && s.when >= 0 && s.when <= max && Number.isFinite(s.percentOff) && s.percentOff >= 0 && s.percentOff <= 100
+  );
+  return ok ? out.sort((a, b) => a.when - b.when) : null;
+}
+const parseShopper = (drafts: StepDraft[]): ShopperStep[] | null =>
+  parseDrafts(drafts, 36)?.map((s) => ({ months: s.when, percentOff: s.percentOff })) ?? null;
+const parseConsignor = (drafts: StepDraft[]): ConsignorStep[] | null =>
+  parseDrafts(drafts, 3650)?.map((s) => ({ days: s.when, percentOff: s.percentOff })) ?? null;
+
+function StepEditor({
+  title,
+  unit,
+  steps,
+  disabled,
+  onChange,
+}: {
+  title: string;
+  unit: string;
+  steps: StepDraft[];
+  disabled: boolean;
+  onChange: (steps: StepDraft[]) => void;
+}) {
+  const set = (k: number, patch: Partial<StepDraft>) => onChange(steps.map((s, i) => (i === k ? { ...s, ...patch } : s)));
+  return (
+    <div>
+      <div className="text-xs font-bold uppercase mb-1">{title}</div>
+      <table className="text-sm">
+        <thead>
+          <tr className="text-[10px] uppercase text-gray-500">
+            <th className="text-left font-normal pr-2">{unit}</th>
+            <th className="text-left font-normal">% off</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {steps.map((s, k) => (
+            <tr key={k}>
+              <td className="pr-2 py-0.5">
+                <input
+                  type="number"
+                  min="0"
+                  value={s.when}
+                  disabled={disabled}
+                  onChange={(e) => set(k, { when: e.target.value })}
+                  className="w-20 border border-ink p-1 disabled:bg-gray-100"
+                  aria-label={`${title} step ${k + 1} ${unit}`}
+                />
+              </td>
+              <td className="py-0.5">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  value={s.percentOff}
+                  disabled={disabled}
+                  onChange={(e) => set(k, { percentOff: e.target.value })}
+                  className="w-16 border border-ink p-1 disabled:bg-gray-100"
+                  aria-label={`${title} step ${k + 1} percent off`}
+                />
+              </td>
+              <td className="pl-1">
+                {!disabled && (
+                  <button type="button" className="text-crimson" onClick={() => onChange(steps.filter((_, i) => i !== k))}>
+                    ✕
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!disabled && (
+        <button type="button" className="text-xs underline mt-1" onClick={() => onChange([...steps, { when: "", percentOff: "" }])}>
+          + Add step
+        </button>
+      )}
+    </div>
+  );
+}
+
+// "Taken in on the 15th of this month: …" — the same date rules as the server
+// (coloredTags.service.ts), local calendar.
+function ScheduleExample({
+  shopper,
+  consignor,
+  consignmentDays,
+}: {
+  shopper: { months: number; percentOff: number }[];
+  consignor: { days: number; percentOff: number }[];
+  consignmentDays: number;
+}) {
+  const today = new Date();
+  const intake = new Date(today.getFullYear(), today.getMonth(), 15);
+  const fmt = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const shopperText = shopper
+    .map((s) => `${s.percentOff}% off ${fmt(new Date(intake.getFullYear(), intake.getMonth() + 1 + s.months, 1))}`)
+    .join(", ");
+  const consignorText = consignor
+    .map((s) => `${s.percentOff}% off ${fmt(new Date(intake.getFullYear(), intake.getMonth(), intake.getDate() + s.days))}`)
+    .join(", ");
+  const expires = new Date(intake.getFullYear(), intake.getMonth(), intake.getDate() + consignmentDays);
+  return (
+    <p className="text-xs bg-bone border border-gold p-2 mb-4">
+      Example — taken in {fmt(intake)}: shopper {shopperText || "never marked down"}; consignor's split{" "}
+      {consignorText || "never marked down"}; the store's, at full price, after {fmt(expires)}.
+    </p>
   );
 }
 

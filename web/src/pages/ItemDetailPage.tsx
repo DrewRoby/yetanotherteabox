@@ -8,6 +8,7 @@ import { AccountPicker, type AccountOption } from "../components/AccountPicker";
 import { money as formatMoney } from "./accounts/format";
 import { accountLabel, itemNo } from "../lib/itemNumber";
 import { ACQUISITION_LABELS, acquisitionLabel } from "../lib/acquisition";
+import { consignorLabel, type ItemPricing, shopperLabel } from "../lib/coloredTags";
 
 interface ItemDetail {
   id: string;
@@ -42,7 +43,9 @@ interface ItemDetail {
     currentBalance: number;
   };
   history: { id: string; changeType: string; oldValue: string | null; newValue: string | null; timestamp: string }[];
-  sales: { id: string; saleDate: string; salePrice: number }[];
+  // listPrice/consignorPrice: staff only (server strips them for a consignor's own view)
+  sales: { id: string; saleDate: string; salePrice: number; listPrice?: number | null; consignorPrice?: number | null }[];
+  pricing?: ItemPricing | null; // Colored Tag Mode, staff only, unsold items (server: coloredTags.service.ts)
   _count: { payoutLines: number };
 }
 
@@ -339,11 +342,47 @@ function ItemView({ item }: { item: ItemDetail }) {
           <Field label="Quick-Sale Price" value={money(item.priceQuickSale)} />
           <Field label="Premium Price" value={money(item.pricePremium)} />
           {lastSale && (
-            <Field label="Sold" value={`${date(lastSale.saleDate)} for ${money(lastSale.salePrice)}`} />
+            <Field
+              label="Sold"
+              value={
+                `${date(lastSale.saleDate)} for ${money(lastSale.salePrice)}` +
+                (lastSale.consignorPrice != null ? ` · consignor's split on ${money(lastSale.consignorPrice)}` : "")
+              }
+            />
           )}
         </div>
+        {item.pricing && (item.pricing.applies || item.pricing.expired) && <MarkdownPanel pricing={item.pricing} />}
       </section>
     </>
+  );
+}
+
+// Colored Tag Mode: what the register charges today and what the consignor's split is
+// figured on. The tag color itself is tracked outside Teabox.
+function MarkdownPanel({ pricing }: { pricing: ItemPricing }) {
+  return (
+    <div className="mt-4 border border-gold bg-bone p-3 text-sm">
+      <div className="text-[10px] uppercase text-gray-500 mb-1">Colored Tag Mode</div>
+      {pricing.expired ? (
+        <div>{shopperLabel(pricing)}</div>
+      ) : (
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <div className="text-[10px] uppercase text-gray-500">Register charges</div>
+            <div className="text-xl font-bold text-crimson">{money(pricing.shopperPrice)}</div>
+            <div className="text-xs text-gray-600">{shopperLabel(pricing)}</div>
+          </div>
+          <div>
+            <div className="text-[10px] uppercase text-gray-500">Consignor's split figured on</div>
+            <div className="text-xl font-bold">{money(pricing.consignorPrice)}</div>
+            <div className="text-xs text-gray-600">{consignorLabel(pricing)}</div>
+          </div>
+        </div>
+      )}
+      {pricing.expiresAt && !pricing.expired && (
+        <div className="text-xs text-gray-500 mt-2">Consignment expires {date(pricing.expiresAt)} — full price after that.</div>
+      )}
+    </div>
   );
 }
 

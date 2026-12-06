@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
 import { parseTagNumber } from "../lib/barcode";
-import { consignorShareOf, isBalanceBearing, unpaidSalesOf } from "./accounts.service";
+import { consignorShareOf, creditBasisOf, isBalanceBearing, unpaidSalesOf } from "./accounts.service";
 import { addDays, parseLocalDate } from "./salesReport.service";
 
 // Payout reports (Reports > Payouts, the account page's statement button): the point is
@@ -155,12 +155,16 @@ export async function payoutStatement(storeId: string, query: z.infer<typeof sta
           item: {
             select: { id: true, sku: true, tagAccountNumber: true, accountItemNumber: true, description: true, category: true },
           },
-          sale: { select: { saleDate: true, salePrice: true } },
+          sale: { select: { saleDate: true, salePrice: true, consignorPrice: true } },
         },
       },
     },
   });
   for (const p of payouts) {
+    // A statement is the consignor's view: each line's sale price is the price their
+    // credit was figured on (Colored Tag Mode's consignor price; Liberty printed its
+    // markdown price the same way), so price × split = credit on every line.
+    for (const l of p.lines) if (l.sale) l.sale.salePrice = creditBasisOf(l.sale);
     // Chronological by sale; unattached lines (adjustments, deductions) last — as PayoutDetail.
     p.lines.sort(
       (a, b) =>
@@ -176,9 +180,9 @@ export async function payoutStatement(storeId: string, query: z.infer<typeof sta
     ? (await unpaidSalesOf(account.id)).map((s) => ({
         saleId: s.id,
         saleDate: s.saleDate,
-        salePrice: s.salePrice,
+        salePrice: creditBasisOf(s), // the consignor's price — see the paid lines above
         item: s.item,
-        credit: roundCents(consignorShareOf(s.salePrice, s.item.consignorPercent ?? account.splitPercent)),
+        credit: roundCents(consignorShareOf(creditBasisOf(s), s.item.consignorPercent ?? account.splitPercent)),
       }))
     : null;
 

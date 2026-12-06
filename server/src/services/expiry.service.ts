@@ -2,9 +2,9 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 import type { SessionClaims } from "../lib/jwt";
 import { recordAudit } from "../lib/audit";
-import { CONSIGNMENT_DAYS } from "../lib/enums";
 
-// Consignment expiry (Hidden Treasures' policy, confirmed by the owner 2026-11-08):
+// Consignment expiry (Hidden Treasures' policy, confirmed by the owner 2026-11-08; the
+// period is Store.consignmentDays — 120 days there, 90 by default):
 // almost nobody collects unsold items after the consignment period, so an expired
 // consignment is DONATED — and with Store.autoDonate on, Teabox marks it so itself
 // instead of leaving it "Available" forever. Occasionally a nice overlooked item is
@@ -20,11 +20,11 @@ export const SYSTEM_ROLE = "SYSTEM"; // ItemHistory.activeRole / AuditLog.active
 // past the consignment period, and actually consigned — an item whose split pays the
 // consignor nothing ("100% to store") is effectively the store's already. Booth
 // owners' and vendors' items, Lost & Found (HOLDING) and store-owned stock never expire.
-export function expiredConsignmentWhere(storeId: string, now: Date): Prisma.ItemWhereInput {
+export function expiredConsignmentWhere(storeId: string, consignmentDays: number, now: Date): Prisma.ItemWhereInput {
   return {
     storeId,
     status: { in: ["AVAILABLE", "PENDING"] },
-    intakeDate: { lt: new Date(now.getTime() - CONSIGNMENT_DAYS * DAY_MS) },
+    intakeDate: { lt: new Date(now.getTime() - consignmentDays * DAY_MS) },
     account: { accountType: "CONSIGNOR", isStoreAccount: false },
     OR: [
       { consignorPercent: { gt: 0 } },
@@ -36,12 +36,15 @@ export function expiredConsignmentWhere(storeId: string, now: Date): Prisma.Item
 // Marks every expired consignment DONATED, for each store with autoDonate on (or just
 // `storeId`). Idempotent; safe to run as often as you like. Returns how many changed.
 export async function runAutoDonate(storeId?: string): Promise<number> {
-  const stores = await prisma.store.findMany({ where: { autoDonate: true, ...(storeId ? { id: storeId } : {}) }, select: { id: true } });
+  const stores = await prisma.store.findMany({
+    where: { autoDonate: true, ...(storeId ? { id: storeId } : {}) },
+    select: { id: true, consignmentDays: true },
+  });
   let total = 0;
   for (const store of stores) {
     const now = new Date();
     const items = await prisma.item.findMany({
-      where: expiredConsignmentWhere(store.id, now),
+      where: expiredConsignmentWhere(store.id, store.consignmentDays, now),
       select: { id: true, status: true },
     });
     for (let k = 0; k < items.length; k += 500) {
@@ -56,7 +59,7 @@ export async function runAutoDonate(storeId?: string): Promise<number> {
             itemId: b.id,
             changeType: "STATUS_CHANGE",
             oldValue: b.status,
-            newValue: `DONATED (consignment expired after ${CONSIGNMENT_DAYS} days — automatic)`,
+            newValue: `DONATED (consignment expired after ${store.consignmentDays} days — automatic)`,
             changedById: null,
             activeRole: SYSTEM_ROLE,
             timestamp: now,
@@ -71,7 +74,7 @@ export async function runAutoDonate(storeId?: string): Promise<number> {
           entityId: store.id,
           action: "AUTO_DONATE",
           activeRole: SYSTEM_ROLE,
-          details: JSON.stringify({ items: items.length, consignmentDays: CONSIGNMENT_DAYS }),
+          details: JSON.stringify({ items: items.length, consignmentDays: store.consignmentDays }),
         },
       });
     }
@@ -100,13 +103,13 @@ type FlipItem = {
 
 // Can this item be flipped to store inventory? A DONATED item (it turned out to still
 // be here — whoever owned it), or an expired consignment still on the floor.
-export function flipReason(item: FlipItem, now = new Date()): "donated" | "expired" | null {
+export function flipReason(item: FlipItem, consignmentDays: number, now = new Date()): "donated" | "expired" | null {
   if (item.status === "DONATED") return "donated";
   if (item.status !== "AVAILABLE" && item.status !== "PENDING") return null;
   const a = item.account;
   if (a.accountType !== "CONSIGNOR" || a.isStoreAccount) return null;
   if ((item.consignorPercent ?? a.splitPercent ?? 100) <= 0) return null;
-  return item.intakeDate.getTime() < now.getTime() - CONSIGNMENT_DAYS * DAY_MS ? "expired" : null;
+  return item.intakeDate.getTime() < now.getTime() - consignmentDays * DAY_MS ? "expired" : null;
 }
 
 export class FlipError extends Error {
@@ -130,7 +133,8 @@ export async function flipToStore(session: SessionClaims, itemId: string) {
     include: { account: true },
   });
   if (!item) throw new FlipError(404, "Item not found");
-  const reason = flipReason(item, now);
+  const { consignmentDays } = await prisma.store.findUniqueOrThrow({ where: { id: session.storeId }, select: { consignmentDays: true } });
+  const reason = flipReason(item, consignmentDays, now);
   if (!reason) {
     throw new FlipError(409, "Only a donated item, or a consignment past its consignment period, can be flipped to store inventory");
   }

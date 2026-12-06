@@ -1,9 +1,10 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api } from "../api/client";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Explorer, type ExplorerState, type Filters } from "./audit/Explorer";
 import { Obligations } from "./audit/Obligations";
-import { DIMENSION_KEYS, type Dimension } from "./audit/auditVocab";
+import { DIMENSION_KEYS, setConsignmentDays, type Dimension } from "./audit/auditVocab";
 
 // Inventory Audit: sort out the active floor (Explore) and what's owed (Obligations).
 // All Explore state lives in the URL — one param per filtered dimension (same names the
@@ -13,6 +14,14 @@ export function AuditPage() {
   const [params, setParams] = useSearchParams();
   const view = params.get("view") === "obligations" ? "obligations" : "explore";
   const canApply = user?.activeRole === "OWNER" || user?.activeRole === "SYSTEM_ADMIN";
+  // The store's consignment period labels the age/expired buckets (auditVocab.ts).
+  const [consignmentDays, setDays] = useState<number | null>(null);
+  useEffect(() => {
+    api.get<{ consignmentDays: number }>("/settings/store").then((s) => {
+      setConsignmentDays(s.consignmentDays);
+      setDays(s.consignmentDays);
+    });
+  }, []);
 
   const state: ExplorerState = useMemo(() => {
     const filters: Filters = {};
@@ -70,7 +79,7 @@ export function AuditPage() {
         <h1 className="text-xl font-bold uppercase">Inventory Audit</h1>
         <p className="text-sm text-gray-600 mt-1">
           Everything still on the books as Available or Pending — who it belongs to, what it's worth, and what to do
-          with it. Consignments expire after 90 days.
+          with it. Consignments expire after {consignmentDays ?? "…"} days (Settings &gt; Store).
         </p>
       </div>
       <div className="flex gap-1 mb-6">

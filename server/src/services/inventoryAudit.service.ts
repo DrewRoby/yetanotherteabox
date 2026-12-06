@@ -2,7 +2,7 @@ import { prisma } from "../lib/prisma";
 import { parseTagNumber } from "../lib/barcode";
 import type { SessionClaims } from "../lib/jwt";
 import { recordAudit, recordAuditMany } from "../lib/audit";
-import { AUDIT_LABELS, CONSIGNMENT_DAYS, type AuditLabel } from "../lib/enums";
+import { AUDIT_LABELS, type AuditLabel } from "../lib/enums";
 
 // Inventory Audit (/audit): an explorer over the store's *active* items (AVAILABLE or
 // PENDING) for working out what's really on the floor, who it belongs to and what it's
@@ -13,10 +13,11 @@ import { AUDIT_LABELS, CONSIGNMENT_DAYS, type AuditLabel } from "../lib/enums";
 // The active set is ~20k rows, so everything is one SQL pass over Item ⋈ Account with
 // the dimensions computed as CASE expressions — no denormalized columns needed.
 
-// Consignment period: a consigned item unsold this long is "expired" (Hidden Treasures:
-// 90 days, then the store's — confirmed with the user 2026-10-12).
-export { CONSIGNMENT_DAYS }; // defined in lib/enums.ts (shared with the expiry job)
+// Consignment period: a consigned item unsold Store.consignmentDays is "expired" (Hidden
+// Treasures: 120 days, then the store's — Drew, 2026-12-05). FROM joins the store row
+// (one row, by primary key) so every query reads its own store's period.
 const DAY_MS = 24 * 60 * 60 * 1000;
+const PERIOD_MS = `(st."consignmentDays" * ${DAY_MS})`;
 
 // Effective consignor share: the item's own split (migrated Liberty items), else the
 // account's, else 100 — the same rule as checkout (consignorShareOf). Store-owned
@@ -30,7 +31,7 @@ const PCT = `(CASE WHEN ${STORE_OWNED} THEN 0 ELSE COALESCE(i."consignorPercent"
 export const DIMENSIONS = {
   age: {
     label: "Age",
-    sql: `CASE WHEN i."intakeDate" >= ?1 - ${CONSIGNMENT_DAYS * DAY_MS} THEN 'current'
+    sql: `CASE WHEN i."intakeDate" >= ?1 - ${PERIOD_MS} THEN 'current'
                WHEN i."intakeDate" >= ?1 - ${365 * DAY_MS} THEN '90d-1y'
                WHEN i."intakeDate" >= ?1 - ${3 * 365 * DAY_MS} THEN '1-3y' ELSE '3y+' END`,
     order: ["current", "90d-1y", "1-3y", "3y+"],
@@ -54,7 +55,7 @@ export const DIMENSIONS = {
   expired: {
     label: "Consignment",
     sql: `CASE WHEN ${STORE_OWNED} OR ${PCT} = 0 THEN 'n/a'
-               WHEN i."intakeDate" >= ?1 - ${CONSIGNMENT_DAYS * DAY_MS} THEN 'in-period' ELSE 'expired' END`,
+               WHEN i."intakeDate" >= ?1 - ${PERIOD_MS} THEN 'in-period' ELSE 'expired' END`,
     order: ["expired", "in-period", "n/a"],
   },
   accountStatus: {
@@ -104,7 +105,7 @@ export const DIMENSION_KEYS = Object.keys(DIMENSIONS) as Dimension[];
 export type Filters = Partial<Record<Dimension, string[]>> & { q?: string; accountId?: string };
 
 const ACTIVE = `i."status" IN ('AVAILABLE','PENDING')`;
-const FROM = `FROM "Item" i JOIN "Account" a ON a."id" = i."accountId"`;
+const FROM = `FROM "Item" i JOIN "Account" a ON a."id" = i."accountId" JOIN "Store" st ON st."id" = i."storeId"`;
 
 // WHERE clause + params for the store, the active set and the filters. Params start at
 // ?2 (?1 is `now`).

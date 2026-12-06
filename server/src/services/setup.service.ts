@@ -17,6 +17,7 @@ export interface CompleteSetupInput {
   password: string;
   itemPrefix?: string;
   itemStartNumber?: number;
+  consignmentDays?: number; // Store.consignmentDays; default DEFAULT_CONSIGNMENT_DAYS (90)
 }
 
 // One-time bootstrap for a brand-new deployment: creates the store, its owner
@@ -37,6 +38,7 @@ export async function completeSetup(input: CompleteSetupInput) {
       location: input.storeLocation,
       ...(input.itemPrefix ? { itemPrefix: input.itemPrefix } : {}),
       ...(input.itemStartNumber ? { itemStartNumber: input.itemStartNumber } : {}),
+      ...(input.consignmentDays ? { consignmentDays: input.consignmentDays } : {}),
     },
   });
   await getOrCreateStoreAccount(store.id);
@@ -93,8 +95,11 @@ export async function maybeAutoCompleteSetup(): Promise<void> {
   const itemPrefix = rawPrefix && ITEM_PREFIX_PATTERN.test(rawPrefix) ? rawPrefix : undefined;
   if (rawPrefix && !itemPrefix) console.warn(`Ignoring SETUP_ITEM_PREFIX="${rawPrefix}": use 1–8 letters/digits.`);
   const rawStart = process.env.SETUP_ITEM_START?.trim();
-  const itemStartNumber = rawStart && /^[1-9]d*$/.test(rawStart) ? Number(rawStart) : undefined;
+  const itemStartNumber = rawStart && /^[1-9]\d*$/.test(rawStart) ? Number(rawStart) : undefined;
   if (rawStart && !itemStartNumber) console.warn(`Ignoring SETUP_ITEM_START="${rawStart}": use a positive whole number.`);
+  const rawDays = process.env.SETUP_CONSIGNMENT_DAYS?.trim();
+  const consignmentDays = rawDays && /^[1-9]\d*$/.test(rawDays) && Number(rawDays) <= 3650 ? Number(rawDays) : undefined;
+  if (rawDays && !consignmentDays) console.warn(`Ignoring SETUP_CONSIGNMENT_DAYS="${rawDays}": use a whole number of days (1–3650).`);
 
   try {
     await completeSetup({
@@ -102,6 +107,7 @@ export async function maybeAutoCompleteSetup(): Promise<void> {
       storeLocation: process.env.SETUP_STORE_LOCATION,
       itemPrefix,
       itemStartNumber,
+      consignmentDays,
       ownerName: ownerName!,
       ownerEmail: ownerEmail!,
       password: password!,

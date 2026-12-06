@@ -55,9 +55,10 @@ export const CONSIGNMENT_TYPES = ["Buy-Outright", "Trade", "Walk-in Donation", "
 export type ConsignmentType = (typeof CONSIGNMENT_TYPES)[number];
 export const INTAKE_CONSIGNMENT_TYPES: ConsignmentType[] = ["Buy-Outright", "Trade", "Walk-in Donation"];
 
-// Hidden Treasures' consignment period: unsold after this many days, a consignment is
-// the store's to donate (Store.autoDonate) or keep (flip to store inventory).
-export const CONSIGNMENT_DAYS = 90;
+// Default consignment period for a new store (Store.consignmentDays — each store sets its
+// own in Settings > Store; Hidden Treasures uses 120): unsold after this many days, a
+// consignment is the store's to donate (Store.autoDonate) or keep (flip to store).
+export const DEFAULT_CONSIGNMENT_DAYS = 90;
 
 // Item.auditLabel —Inventory Audit classifications (src/services/inventoryAudit.service.ts).
 // Applying a label: KEEP → nothing; EXPIRED_TO_STORE → item moves to the store's own

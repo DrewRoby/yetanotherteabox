@@ -19,8 +19,16 @@ export const DIMENSIONS = [
 export type Dimension = (typeof DIMENSIONS)[number]["key"];
 export const DIMENSION_KEYS = DIMENSIONS.map((d) => d.key) as Dimension[];
 
+// The store's consignment period (Store.consignmentDays — Hidden Treasures: 120), which
+// the "age" and "expired" buckets are cut at. AuditPage sets it from /settings/store; the
+// "90d-1y" key is historical (the period used to be a fixed 90 days).
+let consignmentDays = 90;
+export function setConsignmentDays(days: number) {
+  consignmentDays = days;
+}
+
 const VALUE_LABELS: Partial<Record<Dimension, Record<string, string>>> = {
-  age: { current: "Last 90 days", "90d-1y": "90 days – 1 year", "1-3y": "1 – 3 years", "3y+": "Over 3 years" },
+  age: { current: "In consignment period", "90d-1y": "Period – 1 year", "1-3y": "1 – 3 years", "3y+": "Over 3 years" },
   owner: {
     consigned: "Consigned",
     "consigned-0": "Consigned, 100% to store",
@@ -36,7 +44,7 @@ const VALUE_LABELS: Partial<Record<Dimension, Record<string, string>>> = {
     flipped: "Expired consignment, kept",
     "store-unknown": "Store-owned, not recorded",
   },
-  expired: { expired: "Expired (unsold > 90 days)", "in-period": "In consignment period", "n/a": "Not consigned" },
+  expired: { expired: "Expired", "in-period": "In consignment period", "n/a": "Not consigned" },
   accountStatus: { active: "Active account", inactive: "Inactive account" },
   ownerLastSale: { "<1y": "Within a year", "1-3y": "1 – 3 years ago", "3y+": "Over 3 years ago", never: "Never" },
   tagged: { yes: "Tag printed", never: "Never tagged" },
@@ -78,6 +86,9 @@ export function valueLabel(dim: Dimension, value: string): string {
     const [key, applied] = value.split(":");
     return `${labelOf(key)}${applied ? " (applied)" : ""}`;
   }
+  if (dim === "age" && value === "current") return `Last ${consignmentDays} days`;
+  if (dim === "age" && value === "90d-1y") return `${consignmentDays} days – 1 year`;
+  if (dim === "expired" && value === "expired") return `Expired (unsold > ${consignmentDays} days)`;
   return VALUE_LABELS[dim]?.[value] ?? value;
 }
 

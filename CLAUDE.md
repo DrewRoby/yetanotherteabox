@@ -90,11 +90,33 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   share / store share, item table with bulk labeling (Keep, Expired → Store, Donate,
   Return, Write Off; label first, Owner/Admin applies), and a Payout Obligations view
   (balances aged by last activity, floor value by owner). Hidden Treasures' policy:
-  consignments expire after **90 days**, then become the store's.
+  consignments expire after **120 days** (was 90 until 2026-12-05 — now the per-store
+  `Store.consignmentDays`, see v0.2.6), then become the store's.
 - **Liberty catch-up sync** (`liberty-etl` `npm run sync`, 2026-10-13): reconciles
   Teabox with a live Liberty (the shop keeps using it until cutover) — one-way,
   idempotent, conflicts reported rather than overwritten; every applied run is a
   `SyncRun` row. Design + the recommended cloud path: `Docs/sync-design.md`.
+- **v0.2.6** (2026-12-05) — **Colored Tag Mode** (Settings > Store, off by default;
+  Owner/Admin edit, Manager views, audited). Hidden Treasures marks consignments down
+  with colored tags whose colors are tracked **outside** Teabox; Teabox only knows two
+  schedules: the **shopper's** (whole local months from the 1st of the month after
+  intake — default 25/50/75% off at 1/2/3 months — what the register charges) and the
+  **consignor's** (days from intake — Liberty's own 25/50/75% at 30/60/90 days — what
+  the split is figured on, recorded as `Sale.consignorPrice`). The shop keeps the
+  difference ("Markdown Margin" in Daily Sales Summary / Day Detail). Only live
+  consignments (Consignor/Lost & Found, split > 0) are marked down; once a consignment
+  expires it's back at full price, and the register now lets the
+  cashier override any line's price (audited `PRICE_OVERRIDE`). Payout statements and
+  the payout detail show the consignor's price, as Liberty did. Found while doing it:
+  Liberty's `SALE_DETAIL.PRICE_SOLD` was always the consignor-schedule price (the
+  till's price was never in Liberty) — see the migration spec §4.8.
+  Then the **consignment period became a per-store setting** (`Store.consignmentDays`,
+  default 90; Settings > Store, `SETUP_CONSIGNMENT_DAYS`, `store.yaml`
+  `store.consignmentDays`) — Drew: **120 days everywhere** for Hidden Treasures
+  (auto-donate, flip to store, Inventory Audit, Colored Tag Mode), which matches
+  Liberty's own `PRICE_CODE.EXPIRE_DT` = 120 on its main "50/50" code. Set to 120 in
+  `dist-bin/teabox.db` (copy before: `dist-bin/arch/teabox-arch20261205b-pre-colored-tags.db`)
+  and in `dist-bin/config.env`.
 - **v0.2.5** (2026-12-05) — ported the shop-side piece of the `photo-capture` branch
   (0.2.4, on hold) to `master` without any photo/vision code: intake has a
   **Department** field (`Item.subcategory`, already accepted by `POST /items`) beside
@@ -120,7 +142,7 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   lost & found (client 101550, account 2834) converted in the dev DB — its $2,892.48
   "balance" became derived unclaimed sales (pre-change copy in `dist-bin/arch/`).
   Then **consignment expiry**: with Settings > Store > "Donate automatically after 90
-  days" on, Teabox marks unsold consignments DONATED itself (hourly; ignores the old
+  days" (now the store's consignment period — 120 since 0.2.6) on, Teabox marks unsold consignments DONATED itself (hourly; ignores the old
   donate-if-unsold flag, per Sherry), and any donated or expired item can be **flipped
   to store inventory** — from its item page, or at the register when scanned (it was
   still on the floor). Store-owned intake records **how the store got it** (walk-in
@@ -182,6 +204,17 @@ Inventory Audit for store-owned items with no tag number). Also (decided 2026-11
 800xx year buckets stay for Liberty-era history). While Liberty is
 still in use, each new Liberty client takes the next number, so `npm run sync` will bump
 the built-in store account's number (reported as a conflict) until cutover.
+
+**Consignment period — answered 2026-12-05:** 120 days everywhere for Hidden Treasures
+(Drew), replacing the 90 confirmed on 2026-11-08. Now `Store.consignmentDays` (see v0.2.6).
+Reconciled the same day (Drew approved): auto-donate had run at 90 days from 2026-11-08,
+so 1,303 automatically donated items were still inside 120 days — they're back to
+Available in `dist-bin/teabox.db` (history entry per item, one `UNDO_AUTO_DONATE` audit
+row; copy before at `dist-bin/arch/teabox-arch20261205c-pre-undonate.db`). Only items
+whose latest status change was that automatic donation. The other 816 early donations are
+past 120 days by now, so they stay Donated. **Don't run a `teabox.exe` built before 0.2.6
+against this database with auto-donate on** — it still uses a fixed 90 days and would
+donate those 1,303 again within seconds of starting.
 
 **Unclaimed consignor balances (2026-11-08):** when a consignor is confirmed never coming
 back (e.g. deceased), Sherry zeroes the account with an offsetting entry rather than a

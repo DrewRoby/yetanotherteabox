@@ -21,7 +21,8 @@ export interface AccountScopedRoleEntry {
 
 export interface StoreConfig {
   // autoDonate → Store.autoDonate: expired consignments become DONATED automatically.
-  store: { name: string; location: string; autoDonate?: boolean };
+  // consignmentDays → Store.consignmentDays: the consignment period (Teabox default 90).
+  store: { name: string; location: string; autoDonate?: boolean; consignmentDays?: number };
   // New Teabox items' tag numbering (Store.itemPrefix / itemStartNumber). "auto" =
   // the next round number above the source system's highest item number.
   items: { prefix?: string; startNumber?: number | "auto" };
@@ -87,9 +88,18 @@ export function loadStoreConfig(configPath = path.join(__dirname, "store.yaml"))
       name: raw.store.name.trim(),
       location: (raw.store.location ?? "").trim(),
       ...(raw.store.autoDonate != null ? { autoDonate: raw.store.autoDonate === true } : {}),
+      ...(raw.store.consignmentDays != null ? { consignmentDays: parseConsignmentDays(raw.store.consignmentDays) } : {}),
     },
     items,
     owner: { name: raw.owner.name.trim(), email: raw.owner.email.trim(), password: String(raw.owner.password) },
     roles,
   };
+}
+
+function parseConsignmentDays(v: unknown): number {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > 3650) {
+    throw new Error(`store.consignmentDays must be a whole number of days (1–3650), got ${JSON.stringify(v)}`);
+  }
+  return n;
 }

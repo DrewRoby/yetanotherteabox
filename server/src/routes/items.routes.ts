@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { z } from "zod";
+import { coloredTagSettings, priceItem } from "../services/coloredTags.service";
 import { prisma } from "../lib/prisma";
 import { authenticate } from "../middleware/auth";
 import { requireRole } from "../middleware/requireRole";
@@ -79,7 +80,10 @@ itemsRouter.get("/:id", async (req, res) => {
       history: { orderBy: { timestamp: "desc" } },
       // Lets the detail page show the sale and know up front what PATCH/DELETE
       // will refuse (sold items' price/status/account; any financial record).
-      sales: { select: { id: true, saleDate: true, salePrice: true }, orderBy: { saleDate: "desc" } },
+      sales: {
+        select: { id: true, saleDate: true, salePrice: true, listPrice: true, consignorPrice: true },
+        orderBy: { saleDate: "desc" },
+      },
       _count: { select: { payoutLines: true } },
     },
   });
@@ -92,7 +96,21 @@ itemsRouter.get("/:id", async (req, res) => {
     return res.status(403).json({ error: "Not authorized to view this item" });
   }
   // flippable: why the item page may offer "Flip to store inventory" (null = it can't).
-  res.json({ ...item, flippable: flipReason(item) });
+  // pricing (staff only): Colored Tag Mode's current shopper/consignor prices — the
+  // shopper/consignor difference is the shop's business, not the consignor's.
+  const tagSettings = await coloredTagSettings(session.storeId); // also carries the store's consignmentDays
+  const flippable = flipReason(item, tagSettings.consignmentDays);
+  if (!isStaff) {
+    const sales = item.sales.map(({ consignorPrice, listPrice, ...s }) => ({
+      ...s,
+      salePrice: consignorPrice ?? s.salePrice, // what the consignor's credit was figured on
+    }));
+    return res.json({ ...item, sales, flippable });
+  }
+  const pricing = item.status === "AVAILABLE" || item.status === "PENDING"
+    ? priceItem(item, tagSettings)
+    : null;
+  res.json({ ...item, flippable, pricing });
 });
 
 const intakeSchema = z.object({

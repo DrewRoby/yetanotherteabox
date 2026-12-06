@@ -138,6 +138,7 @@ async function main() {
       location: config.store.location || libertyStoreAddress || null,
       ...(config.items.prefix ? { itemPrefix: config.items.prefix } : {}),
       ...(config.store.autoDonate != null ? { autoDonate: config.store.autoDonate } : {}),
+      ...(config.store.consignmentDays != null ? { consignmentDays: config.store.consignmentDays } : {}),
       ...(itemStartNumber ? { itemStartNumber } : {}),
     },
   });

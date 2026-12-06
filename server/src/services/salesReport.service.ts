@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { prisma } from "../lib/prisma";
 
 // Reports > Daily Sales Summary and Day Detail. Every day boundary here is the SERVER's
@@ -14,7 +15,15 @@ export interface Metrics {
   itemsAdded: number;
   payouts: number; // amount of PAID payouts, by paidAt
   payoutCount: number;
+  // Colored Tag Mode: what the store kept because the consignor's split was figured on a
+  // lower price than the shopper paid — Σ (salePrice − consignorPrice) × effective split.
+  markdownMargin: number;
 }
+
+// One sale's markdown margin, as SQL over "Sale" s ⋈ "Item" i ⋈ "Account" a (the split
+// rule is checkout's: item split, else account split, else 100).
+const MARGIN_SQL = Prisma.sql`CASE WHEN s."consignorPrice" IS NULL THEN 0
+  ELSE (s."salePrice" - s."consignorPrice") * COALESCE(i."consignorPercent", a."splitPercent", 100) / 100.0 END`;
 
 export interface Range {
   from: Date; // inclusive
@@ -83,7 +92,7 @@ const n = (v: unknown) => Number(v ?? 0);
 export async function metricsBetween(storeId: string, { from, to }: Range): Promise<Metrics> {
   const f = from.getTime();
   const t = to.getTime();
-  const [[sales], [items], [payouts]] = await Promise.all([
+  const [[sales], [items], [payouts], [margin]] = await Promise.all([
     prisma.$queryRaw<{ itemsSold: bigint; transactions: bigint; grossSales: number | null }[]>`
       SELECT COUNT(*) AS "itemsSold", COUNT(DISTINCT COALESCE("transactionId", "id")) AS "transactions",
              SUM("salePrice") AS "grossSales"
@@ -95,6 +104,10 @@ export async function metricsBetween(storeId: string, { from, to }: Range): Prom
       SELECT COUNT(*) AS "payoutCount", SUM(p."amount") AS "payouts"
       FROM "Payout" p JOIN "Account" a ON a."id" = p."accountId"
       WHERE a."storeId" = ${storeId} AND p."status" = 'PAID' AND p."paidAt" >= ${f} AND p."paidAt" < ${t}`,
+    prisma.$queryRaw<{ margin: number | null }[]>`
+      SELECT SUM(${MARGIN_SQL}) AS "margin"
+      FROM "Sale" s JOIN "Item" i ON i."id" = s."itemId" JOIN "Account" a ON a."id" = i."accountId"
+      WHERE s."storeId" = ${storeId} AND s."saleDate" >= ${f} AND s."saleDate" < ${t} AND s."consignorPrice" IS NOT NULL`,
   ]);
   return {
     transactions: n(sales.transactions),
@@ -104,11 +117,21 @@ export async function metricsBetween(storeId: string, { from, to }: Range): Prom
     itemsAdded: n(items.itemsAdded),
     payouts: n(payouts.payouts),
     payoutCount: n(payouts.payoutCount),
+    markdownMargin: Math.round(n(margin.margin) * 100) / 100,
   };
 }
 
 function emptyMetrics(): Metrics {
-  return { transactions: 0, itemsSold: 0, grossSales: 0, inventoryAdded: 0, itemsAdded: 0, payouts: 0, payoutCount: 0 };
+  return {
+    transactions: 0,
+    itemsSold: 0,
+    grossSales: 0,
+    inventoryAdded: 0,
+    itemsAdded: 0,
+    payouts: 0,
+    payoutCount: 0,
+    markdownMargin: 0,
+  };
 }
 
 // Per-day metrics for every local day in `range`, keyed by localDateKey. Fetches the
@@ -120,9 +143,12 @@ export async function dailyMetrics(storeId: string, range: Range): Promise<Map<s
   const f = range.from.getTime();
   const t = range.to.getTime();
   const [sales, items, payouts] = await Promise.all([
-    prisma.$queryRaw<{ at: bigint | number; ticket: string; price: number }[]>`
-      SELECT "saleDate" AS "at", COALESCE("transactionId", "id") AS "ticket", "salePrice" AS "price"
-      FROM "Sale" WHERE "storeId" = ${storeId} AND "saleDate" >= ${f} AND "saleDate" < ${t}`,
+    prisma.$queryRaw<{ at: bigint | number; ticket: string; price: number; margin: number | null }[]>`
+      SELECT s."saleDate" AS "at", COALESCE(s."transactionId", s."id") AS "ticket", s."salePrice" AS "price",
+             CASE WHEN s."consignorPrice" IS NULL THEN NULL ELSE (
+               SELECT ${MARGIN_SQL} FROM "Item" i JOIN "Account" a ON a."id" = i."accountId" WHERE i."id" = s."itemId"
+             ) END AS "margin"
+      FROM "Sale" s WHERE s."storeId" = ${storeId} AND s."saleDate" >= ${f} AND s."saleDate" < ${t}`,
     prisma.$queryRaw<{ at: bigint | number; price: number }[]>`
       SELECT "intakeDate" AS "at", "price" FROM "Item"
       WHERE "storeId" = ${storeId} AND "intakeDate" >= ${f} AND "intakeDate" < ${t}`,
@@ -138,6 +164,7 @@ export async function dailyMetrics(storeId: string, range: Range): Promise<Map<s
     if (!b) continue;
     b.itemsSold += 1;
     b.grossSales += s.price;
+    if (s.margin != null) b.markdownMargin += Number(s.margin);
     const set = tickets.get(key) ?? new Set<string>();
     set.add(s.ticket);
     tickets.set(key, set);
@@ -239,6 +266,8 @@ export async function dayDetail(storeId: string, day: Date) {
         id: true,
         saleDate: true,
         salePrice: true,
+        listPrice: true,
+        consignorPrice: true,
         paymentType: true,
         transactionId: true,
         processedBy: { select: { name: true } },

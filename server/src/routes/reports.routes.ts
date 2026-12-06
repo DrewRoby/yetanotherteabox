@@ -93,8 +93,8 @@ reportsRouter.get("/sales-summary", requireRole(...REPORT_ROLES), async (req, re
 reportsRouter.get("/sales-summary/export.csv", requireRole(...REPORT_ROLES), async (req, res) => {
   const { asOf, days } = summaryParams(req.query);
   const rows = await salesLedger(req.session!.storeId, asOf, days);
-  const cols = ["transactions", "itemsSold", "grossSales", "inventoryAdded", "itemsAdded", "payouts", "payoutCount"] as const;
-  const money = new Set(["grossSales", "inventoryAdded", "payouts"]);
+  const cols = ["transactions", "itemsSold", "grossSales", "inventoryAdded", "itemsAdded", "payouts", "payoutCount", "markdownMargin"] as const;
+  const money = new Set(["grossSales", "inventoryAdded", "payouts", "markdownMargin"]);
   const fmt = (k: string, v: number) => (money.has(k) ? v.toFixed(2) : String(v));
   const snake = (k: string) => k.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
   const header = ["date", ...cols.map(snake), "ly_date", ...cols.map((c) => `ly_${snake(c)}`)].join(",");

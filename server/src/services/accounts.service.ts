@@ -59,6 +59,14 @@ export function consignorShareOf(salePrice: number, splitPercent: number | null)
   return (salePrice * (splitPercent ?? 100)) / 100;
 }
 
+// The price a sale's consignor credit is figured on: Sale.consignorPrice when Colored
+// Tag Mode recorded one (the consignor's markdown clock runs ahead of the shopper's —
+// services/coloredTags.service.ts), else what the shopper paid. Every credit — checkout,
+// payout itemization, Lost & Found claims, statements — passes this to consignorShareOf.
+export function creditBasisOf(sale: { salePrice: number; consignorPrice?: number | null }): number {
+  return sale.consignorPrice ?? sale.salePrice;
+}
+
 // The account's sales not yet covered by a payout — what its next payout will itemize:
 // no PayoutLine *and* sold after the account's latest PAID payout (see
 // generatePaidPayout for why the date floor). Shared with the payout statement report
@@ -116,7 +124,7 @@ export async function generatePaidPayout(account: {
       itemId: s.item.id,
       saleId: s.id,
       description: s.item.description,
-      amount: roundCents(consignorShareOf(s.salePrice, s.item.consignorPercent ?? account.splitPercent)),
+      amount: roundCents(consignorShareOf(creditBasisOf(s), s.item.consignorPercent ?? account.splitPercent)),
     }));
   const remainder = roundCents(amount - lines.reduce((sum, l) => sum + l.amount, 0));
   if (remainder !== 0) {

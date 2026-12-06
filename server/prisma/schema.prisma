@@ -29,7 +29,19 @@ model Store {
   location        String?
   itemPrefix      String   @default("TBX") // new items' SKU prefix: "<itemPrefix>-<itemNumber>" — see src/services/items.service.ts nextItemIdentity
   itemStartNumber Int      @default(1) // floor for the next new itemNumber; numbering otherwise continues from the store's highest
-  autoDonate      Boolean  @default(false) // consignments unsold after CONSIGNMENT_DAYS are marked DONATED automatically — src/services/expiry.service.ts
+  autoDonate      Boolean  @default(false) // consignments unsold after consignmentDays are marked DONATED automatically — src/services/expiry.service.ts
+  // Consignment period: a consignment unsold this many days after intake has expired —
+  // it's the store's (auto-donate, flip to store, Inventory Audit "expired", Colored Tag
+  // Mode's return to full price). Hidden Treasures: 120 (Drew, 2026-12-05).
+  consignmentDays Int      @default(90)
+  // Colored Tag Mode (src/services/coloredTags.service.ts): live consignments are marked
+  // down on two schedules — the shopper's (whole months counted from the 1st of the month
+  // after intake; the colored tags on the floor) and the consignor's (days from intake;
+  // what the consignor's split is figured on). Both are JSON arrays of steps, null = the
+  // defaults in coloredTags.service.ts. The tag colors themselves live outside Teabox.
+  coloredTagMode     Boolean @default(false)
+  shopperMarkdowns   String? // JSON [{ months, percentOff }]
+  consignorMarkdowns String? // JSON [{ days, percentOff }]
   createdAt       DateTime @default(now())
 
   users     UserRole[]
@@ -242,6 +254,15 @@ model Sale {
   // it. Migrated sales carry "lib-<SALE_HDR.SALE_ID>". Null only for a sale with no known
   // ticket — reports count those as their own transaction (COALESCE(transactionId, id)).
   transactionId String?
+  // Colored Tag Mode: the price the consignor's split is figured on, when it differs from
+  // what the shopper paid (the consignor's markdown clock runs ahead of the shopper's).
+  // Null = salePrice. Every consignor credit goes through creditBasisOf() in
+  // src/services/accounts.service.ts; the store's extra margin is
+  // (salePrice - consignorPrice) * consignor share.
+  consignorPrice Float?
+  // The item's tag price at checkout (Item.price), so a cashier's discount is visible.
+  // Null on sales before 0.2.6 and on migrated sales.
+  listPrice     Float?
 
   item        Item         @relation(fields: [itemId], references: [id])
   processedBy User?        @relation(fields: [processedById], references: [id])

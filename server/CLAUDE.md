@@ -30,13 +30,13 @@ no shared package).
 
 - `User` — auth identity only (email/passwordHash/name, plus `badgeCodeHash`/`badgeIssuedAt` for sign-in-sheet badges — see "Sign-in-sheet badges" below). Never carries roles directly.
 - `UserRole` — `(userId, role, storeId, accountId?)`. One row per role a person holds; a user with both `MANAGER` and `CONSIGNOR` rows still only acts as one per session. `accountId` set for account-scoped roles (Consignor/Vendor/Donor/Booth Owner) — links the grant to the `Account` it acts on.
-- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values").
+- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values"). `autoDonate` (see "Consignment expiry"); `coloredTagMode` + `shopperMarkdowns`/`consignorMarkdowns` (see "Colored Tag Mode").
 - `Account` — polymorphic party items/payouts attach to: `accountType ∈ {CONSIGNOR, VENDOR, DONOR, BOOTH_OWNER, STORE, HOLDING}` (`HOLDING` = Lost & Found — see "Lost & Found" under Accounts). Every store has exactly one `STORE`-type account (store-owned inventory) so intake always has a target. `isStoreAccount` flags *additional* store-owned accounts (a shop's per-year "2019 Inventory" buckets, kept separate for their history) under an ordinary `CONSIGNOR`/`VENDOR`/`BOOTH_OWNER` type. **`isBalanceBearing()` (`src/services/accounts.service.ts`) is the one rule for "is this account owed money"** — balance-bearing type *and* not flagged; checkout credits, payouts, `serializeAccount()`'s balance stripping (Donor/Store/flagged — removed from the API response, not just hidden in the UI) and the dashboard's pending-payout total (`BALANCE_BEARING_WHERE`) all use it. Don't test `BALANCE_BEARING_ACCOUNT_TYPES` alone. `isActive` = dormant flag (see "Active flag" under Accounts). `lastSaleAt` is denormalized (see Accounts). `accountNumber` (`@@unique([storeId, accountNumber])`) is the number staff know an account by and `nextItemNumber` its item-tag counter — see "Account and tag numbers". `mailingAddress` (free text, like `Store.location`) and `paymentMethod` have **no current write path** — populated only by direct SQL (e.g. a migration), not reachable via any route or UI today.
 - `Item` — `accountId` is **required** (no intake without an account). `status ∈ {PENDING, AVAILABLE, SOLD, DONATED, DISPOSED, RETURNED}`. `consignmentType` = how the store got a store-owned item (`CONSIGNMENT_TYPES`: Buy-Outright, Trade, Walk-in Donation, Expired Consignment; null = consigned) and `cost` its cost basis — set at intake (store-owned accounts only) or by a Manager+ edit; see "Consignment expiry, flips and acquisition". `donatedAt` / `flippedAt` stamp donation and flip-to-store. `sku` is also the barcode value (see below) — POS scan lookup, the printed tag, and the web `Barcode` component all key off it. `itemNumber` (`@@unique([storeId, itemNumber])`) is the number encoded in `sku` — see "Barcode values" for the invariant. `tagAccountNumber`/`accountItemNumber` are the human item number "4545-12" — see "Account and tag numbers". `soldAt`/`paidOutAt` are denormalized latest sale/payout dates for list sorting (see "Item lists"). `claimedAt` = when the item was claimed off a Lost & Found account (see Accounts).
 - `ItemHistory`, `Photo`, `Sale`, `Device`, `Heartbeat` — as named.
 - `Payout` — `payoutNumber` is the human-facing "Payout #" (migrated payouts keep the source system's number; new ones `nextPayoutNumber()`).
 - `PayoutLine` — itemization of a `Payout`; a `Sale` with a line counts as paid out. See "Accounts" below.
-- `Sale.transactionId` — the ticket (one checkout); see "POS" and "Reports".
+- `Sale.transactionId` — the ticket (one checkout); see "POS" and "Reports". `Sale.consignorPrice` (null = `salePrice`) / `Sale.listPrice` — see "Colored Tag Mode".
 - `PrintJob` / `PrintJobItem` — every tag print run plus a snapshot of each tag; see "Ticket printing".
 - `SyncRun` — one applied source → Teabox sync (liberty-etl `npm run sync`; later the cloud sync): source, as-of, counts/conflicts JSON. `Payout.legacyId` (`"liberty:<PAYOUT_ID>"`, unique) marks payouts that came from Liberty; null = made in Teabox. See `Docs/sync-design.md`.
 - `Item.consignorPercent` (per-item split, overrides `Account.splitPercent`), `donateIfUnsold`, `tagPrintedAt` and the `audit*` columns; `Account.legacyId` (`"liberty:<CLIENT_ID>"`); `Payout.method`/`checkNumber` — see "Inventory Audit".
@@ -327,7 +327,8 @@ Account` (`DIMENSIONS`: `expired`, `age`, `owner`, `accountStatus`, `ownerLastSa
 param per dimension filters (`?age=1-3y,3y%2B`). Measures: count, retail (`price`),
 consignor share (`price × effective split`, 0 for store-owned accounts), store share.
 Effective split = `item.consignorPercent ?? account.splitPercent ?? 100` — the
-checkout rule. `CONSIGNMENT_DAYS = 90` (Hidden Treasures' policy) drives "expired".
+checkout rule. The store's `Store.consignmentDays` (Hidden Treasures: 120) drives "expired"
+and the first age bucket — `FROM` joins the `Store` row (`st`) so the SQL reads it.
 Raw queries number their params (`?1` = now, `?2` = storeId); aggregates go through
 `Number()` (SQLite returns integer sums as BigInt, which crashes `res.json`).
 
@@ -349,14 +350,24 @@ Labels: `AUDIT_LABELS` in `lib/enums.ts`. Everything is Manager+ except apply.
 ## Consignment expiry, flips and acquisition (`src/services/expiry.service.ts`, 2026-11-08)
 
 Hidden Treasures' policy (owner, 2026-11-08): almost nobody collects unsold items, so a
-consignment unsold after `CONSIGNMENT_DAYS` (90, `lib/enums.ts`) is **donated**; now and
+consignment unsold after the store's **consignment period** is **donated**; now and
 then a nice overlooked one is kept as store inventory instead (a **flip**).
+
+**The period is per store: `Store.consignmentDays`** (default `DEFAULT_CONSIGNMENT_DAYS` =
+90 in `lib/enums.ts`; Hidden Treasures **120**, Drew 2026-12-05 — Liberty's main price
+code also expires at 120). It drives auto-donate, `flipReason()`, Inventory Audit's
+`expired`/`age` and Colored Tag Mode's return to full price. Set in Settings > Store
+(`PUT /settings/store { consignmentDays }`, 1–3650, Owner/Admin, audited
+`UPDATE_CONSIGNMENT_DAYS`; shortening it while auto-donate is on runs the job at once),
+at setup by `SETUP_CONSIGNMENT_DAYS` (`config.env`), or by liberty-etl's `store.yaml`
+`store.consignmentDays`. Code that needs it reads the store row — don't reintroduce a
+constant.
 
 - `Store.autoDonate` (Settings > Store, Owner/Admin; audited `ENABLE_`/`DISABLE_AUTO_DONATE`;
   turning it on runs the job at once and the PUT returns `autoDonated`). `runAutoDonate()`
   marks every `expiredConsignmentWhere()` item `DONATED` + `donatedAt`: AVAILABLE/PENDING,
-  on a `CONSIGNOR` account (not flagged store, not Vendor/Booth Owner/Holding), past 90
-  days, with an effective split > 0. **Ignores `donateIfUnsold`** — store policy overrides
+  on a `CONSIGNOR` account (not flagged store, not Vendor/Booth Owner/Holding), past the
+  store's period, with an effective split > 0. **Ignores `donateIfUnsold`** — store policy overrides
   the consignor's old flag. History entries have `changedById` null and
   `activeRole: "SYSTEM"`; one `AUTO_DONATE` audit row per run. `startAutoDonateTimer()`
   (`index.ts`) runs it 5s after start, then hourly — an install isn't always running.
@@ -405,6 +416,47 @@ of one checkout shares a `transactionId` (UUID) and one `saleDate`, so reports c
 tickets, not lines. The credit uses the item's own split when it has one
 (`item.consignorPercent ?? account.splitPercent` — migrated Liberty items carry one; an
 item at 0% credits nothing), and `generatePaidPayout()` itemizes with the same rule.
+Lookup and inventory search return each item's Colored Tag Mode `pricing`; checkout
+records `listPrice` (the tag price) and, when the mode applies, `consignorPrice`, and
+audits a `PRICE_OVERRIDE` whenever a line's `salePrice` differs from the expected
+shopper price (the register lets the cashier change any line's price).
+
+## Colored Tag Mode (`src/services/coloredTags.service.ts`, 0.2.6)
+
+Hidden Treasures' markdowns: colored tags by intake month on the floor, wall signs say
+what each color is off. **The colors live outside Teabox** (Drew, 2026-12-05) — only the
+two schedules are modelled, both on `Store` (JSON, null = defaults in the service):
+
+- **Shopper** `[{ months, percentOff }]` — whole **local** months counted from the 1st of
+  the month after intake (`shopperClockStart()`), so a whole color steps down on the 1st
+  and every item gets at least a month at full price. Default 25/50/75% off at 1/2/3.
+- **Consignor** `[{ days, percentOff }]` — local calendar days from intake. Default
+  25/50/75% at 30/60/90 days, Liberty's own `MARKDOWN` schedule.
+
+`priceItem(item, settings, now)` gives `{ applies, expired, shopperPrice,
+consignorPrice, next steps, expiresAt }`. It applies only to **live consignments**: a
+`CONSIGNOR` or `HOLDING` account, not store-flagged, effective split > 0, intake no older
+than the store's `consignmentDays` (the same rule as `expiredConsignmentWhere()`). An expired one is
+the shop's → full price, any discount is the cashier's override; store stock, booth
+owners' and vendors' items are never marked down. At checkout
+`consignorPriceForSale()` = min(consignor price, what was charged) — a deeper cashier
+discount is shared with the consignor, as in Liberty — stored only when it differs.
+
+**Every consignor credit goes through `creditBasisOf(sale)` (`consignorPrice ??
+salePrice`)**: checkout, `generatePaidPayout()`, Lost & Found claims/estimates
+(`holding.service.ts`), payout statements. Statements and `GET /accounts/:id/payouts/:payoutId`
+replace each line's `sale.salePrice` with that basis (the consignor's view; Liberty
+printed its markdown price too), so price × split = credit on every line. `GET
+/items/:id` adds `pricing` for staff (unsold items) and gives a consignor's own view
+`salePrice` = the basis, without `listPrice`/`consignorPrice`. Reports: `Metrics.markdownMargin`
+= Σ (salePrice − consignorPrice) × effective split (Daily Sales Summary, ledger + CSV,
+Day Detail, whose sale rows also carry `listPrice`/`consignorPrice`).
+
+Settings: `GET/PUT /settings/store` carry `coloredTagMode`, both schedules (≤12 steps,
+0–100%) and `consignmentDays` (see "Consignment expiry"); audited `ENABLE_`/`DISABLE_COLORED_TAG_MODE`
+and `UPDATE_MARKDOWN_SCHEDULES` (before/after). Turning it off changes nothing already
+sold. Liberty: its `SALE_DETAIL.PRICE_SOLD` already is the consignor-schedule price, so
+migrated sales keep `consignorPrice` null (migration spec §4.8).
 
 ## Reports (`src/routes/reports.routes.ts`)
 

@@ -24,6 +24,8 @@ interface Detail {
       id: string;
       saleDate: string;
       salePrice: number;
+      listPrice: number | null;
+      consignorPrice: number | null; // Colored Tag Mode: the consignor's split was figured on this
       paymentType: string;
       transactionId: string | null;
       processedBy: { name: string } | null;
@@ -118,6 +120,9 @@ export function DayDetail({ date, onDate }: { date: string; onDate: (date: strin
             />
             <Stat label="Payouts" value={money(data.metrics.payouts)} sub={`${count(data.metrics.payoutCount)} paid`} />
             <Stat label="Tags Printed" value={count(tagsPrinted)} sub={`${data.printJobs.length} print runs`} />
+            {data.metrics.markdownMargin > 0 && (
+              <Stat label="Markdown Margin" value={money(data.metrics.markdownMargin)} sub="kept by Colored Tag Mode" />
+            )}
           </div>
 
           <nav className="flex flex-wrap gap-2 text-xs">
@@ -260,7 +265,15 @@ function Sold({ data }: { data: Detail }) {
                   <td className="p-2">
                     <AccountLink account={s.item.account} />
                   </td>
-                  <td className="p-2 text-right">{money(s.salePrice)}</td>
+                  <td className="p-2 text-right">
+                    {money(s.salePrice)}
+                    {s.listPrice != null && Math.abs(s.listPrice - s.salePrice) >= 0.005 && (
+                      <span className="block text-[10px] text-gray-500">tag {money(s.listPrice)}</span>
+                    )}
+                    {s.consignorPrice != null && (
+                      <span className="block text-[10px] text-gray-500">consignor on {money(s.consignorPrice)}</span>
+                    )}
+                  </td>
                 </tr>
               )),
             ];

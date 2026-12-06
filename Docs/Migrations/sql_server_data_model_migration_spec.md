@@ -1,4 +1,4 @@
-<!-- migration-spec-freshness: schema.prisma=391e8bfb enums.ts=035299a9 -->
+<!-- migration-spec-freshness: schema.prisma=56110cef enums.ts=5254387e -->
 # Teabox Consignment — Data Model Migration Spec (SQL Server source)
 
 Status: **living document**. Update this file whenever the Prisma schema
@@ -373,6 +373,13 @@ the consignor — Teabox's `Sale` model has no buyer concept at all (only
 (`CASH`/`CARD`/`STORE_CREDIT`) — this shop's actual usage is almost entirely one
 card-network type plus cash, so the collapse is low-risk here.
 
+`SALE_DETAIL.MD_PRICE` (2017-04 onward) is Liberty's automatic markdown price from
+`MARKDOWN`/`PRICE_CODE` (days since `ITEM.RECEIVE_TS`); `PRICE_SOLD` equals it on
+223k lines and is lower on 156k (0 on donation/disposal close-outs, or a deeper manual
+discount). Teabox's `Sale.salePrice` takes `PRICE_SOLD`; see §4.8 `consignorPrice` for
+why that's already the consignor-side price. `TAG_COLOR`/`ITEM.TAG_COLOR_ID` (23
+colors, set on 4 items) is unused — Hidden Treasures tracks tag colors outside the system.
+
 ### RECOMMENDED EXTRACTION PATH (fallback, for a shop without a restorable backup)
 
 Because Liberty publishes no public schema, the version-independent fallback is its
@@ -417,6 +424,10 @@ beyond `NOT NULL` and `UNIQUE`) / migration guidance.
 | `itemPrefix` / `itemStartNumber` | `String` / `Int` | defaults `"TBX"` / `1` | New Teabox items are tagged `<itemPrefix>-<number>`, numbered one past the store's highest `Item.itemNumber` but never below `itemStartNumber`. Set them so post-migration tags are visibly distinct from migrated ones — Hidden Treasures: `HT`, start `2000000` (`store.yaml` `items.startNumber: auto` = next round number above Liberty's highest `ITEM_ID`, 1,162,674). |
 | `location` | `String?` | optional | Free text, e.g. `"Springfield, IL"` in seed data — no structured address fields exist. If the source has structured address columns, concatenate; don't add columns without a schema migration. |
 | `createdAt` | `DateTime` | default now | Set to the source shop's actual founding/go-live date if known and meaningful for reporting; otherwise migration date is fine — nothing keys off it besides display. |
+| `autoDonate` | `Boolean` | default `false` | Consignment expiry (no Liberty source; `store.yaml` `store.autoDonate`). |
+| `consignmentDays` | `Int` | default `90` | The consignment period: unsold this many days after intake, a consignment is the store's (auto-donate, flip to store, Inventory Audit's "expired", Colored Tag Mode's return to full price). Liberty keeps it per price code (`PRICE_CODE.EXPIRE_DT`, days; `PICKUP_DT` the pickup deadline): the main code, 1 "50/50" (825k of 885k items), has `EXPIRE_DT = 120`, `PICKUP_DT = 90`; most others 0 (none), "50/50, 20% off after 60 days" 210. Teabox has one period per store, set from `store.yaml` `store.consignmentDays` — **Hidden Treasures: 120** (Drew, 2026-12-05; matches price code 1). Also `SETUP_CONSIGNMENT_DAYS` in `config.env` for a fresh install. |
+| `coloredTagMode` | `Boolean` | default `false` | **Colored Tag Mode** (0.2.6): separate shopper and consignor markdown schedules for live consignments (`server/src/services/coloredTags.service.ts`). No migration source; leave off and let the owner turn it on in Settings > Store. |
+| `shopperMarkdowns` / `consignorMarkdowns` | `String?` (JSON) | null = built-in defaults | Step lists: shopper `[{ months, percentOff }]` (whole local months from the 1st of the month after intake), consignor `[{ days, percentOff }]` (days from intake). Leave null. The consignor default is Liberty's own `MARKDOWN` schedule for price code 1 ("50/50", 825k of 885k items): `MARKDOWN_PERCENT` is the % of price *remaining*, so 75/50/25 at 30/60/90 days = 25/50/75% off. A shop whose price codes carry a different schedule could load it here; Teabox has one schedule per store, not per price code. |
 
 One `Store` row per physical location (§2).
 
@@ -550,6 +561,8 @@ required for correctness — nothing else reads `ItemHistory` for business logic
 | `registerName` | `String?` | optional | Cosmetic, e.g. which till/terminal processed it. |
 | `processedById` | `String?` | FK → `User`, nullable | `null` acceptable if the original cashier can't be reliably mapped to a migrated `User`. |
 | `storeId` | `String` | required | |
+| `consignorPrice` | `Float?` | | Colored Tag Mode: the price the consignor's split was figured on, when it differs from `salePrice`; null = `salePrice`. Every credit computation uses `consignorPrice ?? salePrice` (`creditBasisOf()`). **Liberty: leave null.** Liberty's `SALE_DETAIL.PRICE_SOLD` (= `MD_PRICE` on every post-2017 line) already *is* the consignor-schedule price — the owner keys each day's tickets in at Liberty's markdown price, and `CLIENT_TRANS` credits the split of it — and the price the shopper actually paid at the till was never recorded. So migrated `salePrice` is the consignor price, and there is no separate shopper price to carry. |
+| `listPrice` | `Float?` | | The item's tag price (`Item.price`) at checkout, so a markdown or cashier discount is visible. Null on sales before 0.2.6. Liberty: could be `ITEM.PRICE`, but leave null — that's the item's *current* price, not necessarily its price on the sale day. |
 | `transactionId` | `String?` | | The ticket (one checkout): every `Sale` from the same source receipt shares one value. Reports count `COUNT(DISTINCT COALESCE(transactionId, id))` as Transactions, so leaving it null makes each line its own transaction. Liberty: `"lib-" + SALE_DETAIL.SALE_ID` (the `SALE_HDR` row). Live POS checkout stamps a UUID per checkout. `liberty-etl`'s `npm run backfill-transactions` sets it in place on a database loaded before the column existed. **Hidden Treasures caveat:** the owner posts the day's paper tickets into Liberty in batches each night, so a Liberty "receipt" is a posting batch (≈5–13 per day, ~30 lines each) and `SALE_TS` is posting time, not sale time. Dates are right; transaction counts and time-of-day aren't checkout-level. |
 
 **One `Sale` credits its item's owning account by `splitPercent`% of `salePrice`
