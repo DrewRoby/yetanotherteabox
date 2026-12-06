@@ -176,6 +176,56 @@ each — it updates `package-lock.json` too), add the session's work under that 
 in "Built beyond the original punch list" above, and rebuild `dist-bin/teabox.exe` if
 the session ends with a build. Minor/major bumps stay Drew's call.
 
+## Next up: merge `photo-capture` into `master` (planned for the session after 2026-12-06)
+
+Drew wants `photo-capture` (0.2.4: item photos + Claude-vision suggestions, Phases A–B of
+`Docs/cv-intake-design.md`, "on hold" as a feature) merged into `master` (0.2.6: Department
+field, Colored Tag Mode, per-store consignment period — `d51478e`). Branch first, merge
+there, bump to **0.2.7** (that session's patch bump; the merged version must be above both
+0.2.4 and 0.2.6). Facts checked 2026-12-06 with `git merge-tree` (read-only):
+
+- Merge base `1cc5393`. `photo-capture` adds 3 commits (`c57b9ee`, `5093fb9`, `b7642bc`);
+  `master` adds `a4efd7c`, `b35bcf0` (a hand-port of photo-capture's Department field —
+  expect duplicate-looking hunks in `IntakePage.tsx`; `items.routes.ts` auto-merges with one
+  `/subcategories` route) and `d51478e`.
+- **19 conflicted files**: root/`server`/`web` `CLAUDE.md`, the migration spec, `config.env.example`,
+  all three `package.json` + `package-lock.json`, `schema.prisma`, `pos.routes.ts`,
+  `settings.routes.ts`, `IntakePage.tsx`, `ItemDetailPage.tsx`, `PosPage.tsx`,
+  `SettingsPage.tsx`, `web/tsconfig.tsbuildinfo`. Auto-merged and looked right:
+  `items.routes.ts` (photos include + pricing + `flipReason(item, days)`), `lib/enums.ts`
+  (`DEFAULT_CONSIGNMENT_DAYS` + `VISION_MODELS`). No photo-capture code uses the old
+  `CONSIGNMENT_DAYS`.
+- **Migration-order trap (must fix, or fresh installs lose columns):** photo-capture's
+  `20261205174953_vision_suggestions` *redefines* `Store` (new table + `INSERT … SELECT` of
+  only the 7 columns it knew) and sorts **after** master's `20261205120000_colored_tag_mode`
+  and `20261205130000_consignment_days`. A fresh DB (incl. the build's `template.db`) applies
+  folder order, so the redefine would drop `coloredTagMode`, `shopperMarkdowns`,
+  `consignorMarkdowns`, `consignmentDays`. Existing DBs are fine (they ran vision first).
+  Recommended fix: rename master's two folders to sort after it (e.g.
+  `20261205180000_colored_tag_mode`, `20261205180100_consignment_days`; content unchanged,
+  so checksums stay the same) and rename the matching `_prisma_migrations.migration_name`
+  rows in `dist-bin/teabox.db` and `server/prisma/dev.db` (archive first), or `migrate deploy`
+  will try to re-add the columns. Then prove it: `npx prisma migrate diff --from-migrations
+  prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url
+  file:./shadow-tmp.db` must say "No difference detected", and `migrate deploy` on both DBs
+  must report nothing pending.
+- Resolution hints: `schema.prisma` `Store` keeps master's `consignmentDays` + Colored Tag
+  fields **and** photo-capture's `vision*` fields; `Photo` = photo-capture's model. In
+  `settings.routes.ts` keep master's `PUT /store` handler (photo-capture's still does
+  `data: parsed.data`) and add photo-capture's `GET/PUT /vision`. In `pos.routes.ts` the
+  includes become `{ account: ACCOUNT_FOR_PRICING, photos: MAIN_PHOTO }`.
+  `SettingsPage.tsx` gets both Store-tab sections. Lockfiles: resolve `package.json`
+  (photo-capture's deps, e.g. the Anthropic SDK), then `npm install` + `npm version 0.2.7
+  --no-git-tag-version` in all three packages. `tsbuildinfo`: regenerate.
+- After: typecheck `server`/`web`/`liberty-etl`, `npm run check:migration-spec -- --write`,
+  run the dev stack (`prisma/dev.db` already has every migration), rebuild
+  `dist-bin/teabox.exe`. **Until it's rebuilt, don't start the current exe (the 0.2.4
+  photo-capture build) against `dist-bin/teabox.db` with auto-donate on** — it donates at a
+  fixed 90 days and would re-donate the 1,303 items restored on 2026-12-05.
+- Docs: merge both branches' version entries here (0.2.3/0.2.4 photo work, 0.2.5, 0.2.6,
+  then 0.2.7 = the merge) and in `server/`/`web/CLAUDE.md`; drop the "0.2.4 was skipped on
+  `master`" remark in the v0.2.5 entry.
+
 ## Open TODO — validate with the shop owner (Sherry)
 
 Migrated consignor balances were **recomputed on 2026-10-12** (`liberty-etl`
