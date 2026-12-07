@@ -9,6 +9,8 @@ import { money as formatMoney } from "./accounts/format";
 import { accountLabel, itemNo } from "../lib/itemNumber";
 import { ACQUISITION_LABELS, acquisitionLabel } from "../lib/acquisition";
 import { consignorLabel, type ItemPricing, shopperLabel } from "../lib/coloredTags";
+import { PhotoCapture, type IntakePhoto } from "../components/PhotoCapture";
+import { PhotoThumb, usePhotoUrl } from "../components/PhotoThumb";
 
 interface ItemDetail {
   id: string;
@@ -42,11 +44,21 @@ interface ItemDetail {
     splitPercent: number | null;
     currentBalance: number;
   };
+  photos: ItemPhoto[]; // main photo first (server orders by sortOrder)
   history: { id: string; changeType: string; oldValue: string | null; newValue: string | null; timestamp: string }[];
   // listPrice/consignorPrice: staff only (server strips them for a consignor's own view)
   sales: { id: string; saleDate: string; salePrice: number; listPrice?: number | null; consignorPrice?: number | null }[];
   pricing?: ItemPricing | null; // Colored Tag Mode, staff only, unsold items (server: coloredTags.service.ts)
   _count: { payoutLines: number };
+}
+
+interface ItemPhoto {
+  id: string;
+  role: string;
+  sortOrder: number;
+  width: number;
+  height: number;
+  createdAt: string;
 }
 
 // Mirrors server/src/routes/items.routes.ts PATCH/DELETE /items/:id — the server is the
@@ -194,6 +206,8 @@ It moves to the store's own account, so a sale credits nobody. Its tag stays the
           ) : (
             <ItemView item={item} />
           )}
+
+          <ItemPhotos item={item} canEdit={isStaff} onChanged={load} />
 
           <section className="mt-8">
             <h3 className="text-xs uppercase tracking-wide text-crimson border-b border-gold inline-block pb-1 mb-3">
@@ -587,5 +601,107 @@ function Field({ label, value }: { label: string; value: string }) {
       <label className="block text-[10px] uppercase text-gray-500 mb-1">{label}</label>
       <div className="border-b border-gray-100 py-1">{value}</div>
     </div>
+  );
+}
+
+// The item's photos: the selected one large, the rest as thumbnails (first = main —
+// it's the one the POS cart and tag batch show). Staff can add (camera or file), delete,
+// and pick the main photo; see server/src/routes/photos.routes.ts.
+function ItemPhotos({ item, canEdit, onChanged }: { item: ItemDetail; canEdit: boolean; onChanged: () => void }) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [pending, setPending] = useState<IntakePhoto[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const current = item.photos.find((p) => p.id === selected) ?? item.photos[0] ?? null;
+  const { url } = usePhotoUrl(current?.id, false);
+
+  if (!item.photos.length && !canEdit) return null;
+
+  async function act(fn: () => Promise<unknown>) {
+    setError(null);
+    try {
+      await fn();
+      onChanged();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Something went wrong.");
+    }
+  }
+
+  return (
+    <section className="mt-8">
+      <h3 className="text-xs uppercase tracking-wide text-crimson border-b border-gold inline-block pb-1 mb-3">Photos</h3>
+      {current ? (
+        <div className="flex flex-wrap gap-4 items-start">
+          <div className="border border-ink bg-white w-full max-w-md aspect-[4/3] flex items-center justify-center">
+            {url ? (
+              <img src={url} alt={item.description} className="max-w-full max-h-full object-contain" />
+            ) : (
+              <span className="text-xs text-gray-400">Loading…</span>
+            )}
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap gap-2 max-w-[220px]">
+              {item.photos.map((p, i) => (
+                <div key={p.id} className="relative">
+                  <PhotoThumb
+                    id={p.id}
+                    size={56}
+                    onClick={() => setSelected(p.id)}
+                    className={p.id === current.id ? "outline outline-2 outline-crimson" : ""}
+                  />
+                  {i === 0 && (
+                    <span className="absolute bottom-0 left-0 bg-ink/80 text-white text-[9px] px-1 uppercase">Main</span>
+                  )}
+                </div>
+              ))}
+            </div>
+            <div className="text-[11px] text-gray-500">
+              {current.role.toLowerCase()} · {current.width}×{current.height} ·{" "}
+              {new Date(current.createdAt).toLocaleDateString()}
+            </div>
+            {canEdit && (
+              <div className="flex flex-wrap gap-2">
+                {current.id !== item.photos[0]?.id && (
+                  <Button variant="outline" onClick={() => act(() => api.patch(`/photos/${current.id}`, { main: true }))}>
+                    Make Main
+                  </Button>
+                )}
+                <Button
+                  variant="outline"
+                  onClick={() => window.confirm("Delete this photo?") && act(() => api.del(`/photos/${current.id}`))}
+                >
+                  Delete Photo
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        <p className="text-sm text-gray-400">No photos.</p>
+      )}
+      {canEdit && (
+        <div className="mt-3 max-w-sm">
+          {adding ? (
+            <>
+              <PhotoCapture
+                photos={pending}
+                setPhotos={setPending}
+                itemId={item.id}
+                onUploaded={onChanged}
+                hasFront={item.photos.length > 0}
+              />
+              <button className="text-xs underline text-gray-500 mt-2" onClick={() => setAdding(false)}>
+                Done adding photos
+              </button>
+            </>
+          ) : (
+            <Button variant="secondary" onClick={() => setAdding(true)}>
+              Add Photos
+            </Button>
+          )}
+        </div>
+      )}
+      {error && <p className="text-sm text-crimson mt-2">{error}</p>}
+    </section>
   );
 }

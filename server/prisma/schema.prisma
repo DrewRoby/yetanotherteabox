@@ -42,6 +42,12 @@ model Store {
   coloredTagMode     Boolean @default(false)
   shopperMarkdowns   String? // JSON [{ months, percentOff }]
   consignorMarkdowns String? // JSON [{ days, percentOff }]
+  // Photo suggestions at intake (src/services/vision.service.ts, Docs/cv-intake-design.md
+  // §5.3). Off until an Owner/Admin turns it on; needs ANTHROPIC_API_KEY on the server.
+  visionEnabled         Boolean  @default(false)
+  visionModel           String   @default("claude-haiku-5-5") // VISION_MODELS in src/lib/enums.ts
+  visionMonthlyCapCents Int?     @default(2000) // estimated spend per calendar month before new jobs are skipped; null = no cap
+  visionFieldStyle      String   @default("STANDARD") // VISION_FIELD_STYLES: how this shop uses description/brand (LIBERTY = description holds the brand, brand holds the item type)
   createdAt       DateTime @default(now())
 
   users     UserRole[]
@@ -231,14 +237,63 @@ model ItemHistory {
   @@index([timestamp]) // Reports > Day Detail's "Priced" list (PRICE_CHANGE entries by day)
 }
 
+// An item photo (Docs/cv-intake-design.md §5.1). The image itself is a JPEG file under
+// the photos directory (TEABOX_PHOTOS_DIR, next to the database when packaged — see
+// src/services/photos.service.ts), never in SQLite: `path` is relative to that dir and
+// the thumbnail sits beside it as `<name>_t.jpg`. Photos are uploaded while an intake
+// is still being filled in, so itemId is null until POST /items attaches them;
+// unattached photos older than a day are swept (startPhotoSweepTimer).
 model Photo {
-  id        String   @id @default(cuid())
-  itemId    String
-  url       String
-  source    String // "MANUAL" | "CV_STUB"
-  createdAt DateTime @default(now())
+  id          String   @id @default(cuid())
+  storeId     String
+  itemId      String?
+  role        String   @default("FRONT") // PHOTO_ROLES in src/lib/enums.ts: FRONT | LABEL | BACK | DETAIL | OTHER
+  sortOrder   Int      @default(0) // 0 = the item's main photo
+  path        String // relative to the photos dir, forward slashes: "2026/11/<id>.jpg"
+  width       Int
+  height      Int
+  bytes       Int
+  sha256      String
+  source      String   @default("CAMERA") // CAMERA | UPLOAD | MIGRATED
+  createdById String?
+  createdAt   DateTime @default(now())
 
-  item Item @relation(fields: [itemId], references: [id])
+  item Item? @relation(fields: [itemId], references: [id])
+
+  @@index([itemId, sortOrder])
+  @@index([storeId, itemId, createdAt])
+}
+
+// One request for photo suggestions = one model call (src/services/vision.service.ts,
+// Docs/cv-intake-design.md §5.4). Queued by the intake page, run by an in-process
+// worker, polled by the page. itemId is set when the item is saved from it, and
+// `outcome` then records, per field, whether the clerk kept, changed or cleared the
+// suggestion — the accuracy numbers in Reports > Photo Suggestions.
+model VisionJob {
+  id           String    @id @default(cuid())
+  storeId      String
+  itemId       String?
+  photoIds     String // JSON array, main photo first
+  status       String    @default("QUEUED") // VISION_JOB_STATUSES: QUEUED | RUNNING | DONE | FAILED | SKIPPED
+  attempts     Int       @default(0)
+  nextAttempt  DateTime? // when a QUEUED job that failed to connect may be retried
+  provider     String // "claude" | "stub"
+  model        String?
+  suggestion   String? // JSON VisionSuggestion, as returned
+  outcome      String? // JSON { field: "kept" | "edited" | "cleared" | "unused" }
+  inputTokens  Int?
+  outputTokens Int?
+  costMicros   Int? // estimated US$ × 1e6, for the monthly cap
+  error        String?
+  createdById  String?
+  activeRole   String?
+  createdAt    DateTime  @default(now())
+  startedAt    DateTime?
+  finishedAt   DateTime?
+
+  @@index([storeId, status, createdAt])
+  @@index([storeId, createdAt])
+  @@index([itemId])
 }
 
 model Sale {

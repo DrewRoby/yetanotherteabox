@@ -18,6 +18,10 @@ import { posRouter } from "./routes/pos.routes";
 import { reportsRouter } from "./routes/reports.routes";
 import { settingsRouter } from "./routes/settings.routes";
 import { auditRouter } from "./routes/audit.routes";
+import { photosRouter } from "./routes/photos.routes";
+import { startPhotoSweepTimer } from "./services/photos.service";
+import { visionRouter } from "./routes/vision.routes";
+import { startVisionWorker } from "./services/vision.service";
 
 const app = express();
 
@@ -39,7 +43,7 @@ if (corsOrigin) {
   app.use(cors({ origin: "http://localhost:5173" }));
 }
 
-app.use(express.json({ limit: "5mb" })); // generous limit for base64 intake photos in this stubbed setup
+app.use(express.json({ limit: "5mb" })); // photos arrive as multipart (routes/photos.routes.ts); this covers large bulk-id payloads
 
 app.get("/api/health", (_req, res) => res.json({ ok: true }));
 
@@ -53,6 +57,8 @@ app.use("/api/pos", posRouter);
 app.use("/api/reports", reportsRouter);
 app.use("/api/settings", settingsRouter);
 app.use("/api/audit", auditRouter);
+app.use("/api/photos", photosRouter);
+app.use("/api/vision", visionRouter);
 
 // The packaged executable and any `npm run build`-then-serve deployment ship the
 // built web client under server/public/ (see scripts/build-linux.sh). In normal dev,
@@ -94,6 +100,8 @@ async function start() {
     const url = `http://localhost:${port}`;
     console.log(`Teabox listening on ${url}`);
     startAutoDonateTimer(); // expired consignments → DONATED, for stores with autoDonate on
+    startPhotoSweepTimer(); // photos from intakes that were never saved
+    startVisionWorker(); // photo suggestions queued while offline, or left mid-call by a restart
     if (host !== "127.0.0.1" && host !== "localhost") {
       console.warn(
         `\nWARNING: bound to ${host}, reachable from other devices on the network over plain HTTP.\n` +
@@ -113,7 +121,7 @@ async function start() {
           ? ` Config file:   ${packagedConfigPath}`
           : " Config file:   none found (using defaults — see config.env.example)"
       );
-      console.log(" Keep teabox.exe, teabox.db, and config.env together if you move this folder.");
+      console.log(" Keep teabox.exe, teabox.db, config.env and the photos folder together if you move this folder.");
       console.log("============================================================");
       console.log("");
       exec(`start "" "${url}"`, (err) => {

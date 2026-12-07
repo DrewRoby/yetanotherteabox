@@ -1,6 +1,24 @@
 # Photo capture, vision suggestions & auto-intake — design
 
-Status: **draft for review (2026-11-20)**. Nothing here is built yet. It replaces the
+Status: **Phase A built (2026-11-20)**, **Phase B built (2026-12-05)**, built on branch
+`photo-capture` and merged into `master` in 0.2.7 (2026-12-06); Phases C–E not yet. Phase B as built: field mapping is a per-store
+**style preset** (`STANDARD` / `LIBERTY`) rather than a free-form map; the "late
+suggestion" accept-on-item-page UI isn't built (late suggestions are still scored); the
+eval is `npm run vision:compare` plus live per-field match rates in Reports > Photo
+Suggestions. No real-API result recorded yet (Drew has the key; it goes in `config.env`).
+**On hold (2026-12-05): now a nice-to-have.** Photo capture works (tested with the
+document camera), but using it at the shop needs physical setup first — a dedicated
+intake station with its own lighting and a purpose-made camera holder. Until that exists,
+intake runs without photos (both phases are optional; nothing depends on them). When
+resuming: build the station, turn on Settings >
+Store > Photo suggestions, run `npm run vision:compare` once ~50 items are photographed,
+then decide on Phase C.
+What Phase A did differently from this draft: no server-side image library — the browser
+downscales and re-encodes, the server validates and strips metadata (a native module
+like `sharp` can't be bundled cleanly into the pkg exe); photos are served with
+`no-cache` + ETag rather than a long cache (a shared PC's browser cache isn't
+per-session); there's no `IntakeDraft`/`VisionJob` yet. Implementation notes:
+`server/CLAUDE.md` and `web/CLAUDE.md`, "Item photos". It replaces the
 "computer-vision stub" in the original build docs with a concrete plan. Read with
 root `CLAUDE.md`. The parts that matter most here are the one-active-role rule,
 `resolveIntakeAccountId`, the SKU/`itemNumber` invariant and the offline-first
@@ -521,10 +539,9 @@ For **Drew**:
 6. ~~Phone or tablet capture over the LAN, or a webcam on `localhost`?~~ Decided
    2026-11-20: a USB camera on `localhost`, preferably a document camera. Buy one and
    test it on ~20 real items first (§4.1a).
-7. Is the API key per shop (each install pays for itself) or yours, with a cap per
-   store?
-8. Phase A first, with suggestions only after the eval? That's the recommendation;
-   it costs a few weeks before anyone sees AI working.
+7. ~~Is the API key per shop or yours?~~ Answered 2026-11-20: a single family-run
+   shop, so Drew's own account and key (`ANTHROPIC_API_KEY` in `config.env`).
+8. ~~Phase A first?~~ Yes (2026-11-20); Phase A is built.
 
 ## 11a. External sources (provider and camera research, 2026-11-20)
 

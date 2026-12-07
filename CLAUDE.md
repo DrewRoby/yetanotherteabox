@@ -34,9 +34,9 @@ this was clarified (2026-11-07).
 | `*_document.md`, `tasks.json` | Original spec. Consult before adding features not yet built (e.g. marketplace) to check intended shape. |
 | `Docs/Migrations/` | Living specs for migrating another shop's data into Teabox — `sql_server_data_model_migration_spec.md` (first source: Liberty by ResaleWorld) plus `liberty-etl/` (the actual profiling/transform/load tool, not shipped product code). Update the spec alongside `schema.prisma`/`enums.ts` changes that affect what a migration must produce, then run `cd server && npm run check:migration-spec -- --write` to re-stamp it (plain `npm run check:migration-spec` fails if the spec is stale relative to those two files). `liberty-etl/README.md` covers running it on Windows against a native SQL Server Express restore. `dist-bin/teabox.db` holds Hidden Treasures' real data migrated from Liberty (last fully re-migrated 2026-11-07 from the 2026-11-04 backup), but it is **a development database, not production** — see "Project status" below. Schema changes can be applied in place (`prisma migrate deploy`) or by re-migrating; copy the old file into `dist-bin/arch/` first either way. |
 | `Docs/sync-design.md` | How syncing works today (Liberty → Teabox reconcile) and the recommended path for the cloud: snapshot backups for DR, an outbox journal for the Phase 3 aggregate, and a reconcile pass as the safety net. Read before building any sync/backup. |
-| `Docs/cv-intake-design.md` | Draft design (2026-11-20, not built) for real photo capture, Claude-vision field suggestions and photos-first batch "auto-intake", replacing the `adapters/cv.ts` stub. Phased: photos → suggestions (model chosen by an eval over real photographed intakes) → batch review grid. Read before touching intake photos or vision. |
+| `Docs/cv-intake-design.md` | Design (2026-11-20; Phase A — real item photos — and Phase B — photo suggestions — built; batch auto-intake not yet; **whole effort on hold as a nice-to-have since 2026-12-05**, pending a physical intake station) for real photo capture, Claude-vision field suggestions and photos-first batch "auto-intake", replacing the `adapters/cv.ts` stub. Phased: photos → suggestions (model chosen by an eval over real photographed intakes) → batch review grid. Read before touching intake photos or vision. |
 | `RELEASE_NOTES-v020.md` | Per-version notes, newest first (Drew's file, with his own annotations — the 0.2.0 notes; was `RELEASE_NOTES.md`). The version lives in `server/`, `web/` and `liberty-etl`'s `package.json` + `package-lock.json` (bump all three together: `npm version <x.y.z> --no-git-tag-version` in each); the web build shows it in the sidebar footer. **Bump the patch number once per working session** (see "Versioning" below). |
-| `.claude/launch.json` | Dev servers for the preview tools: `server`/`web` (:4000/:5173) and `server-alt`/`web-alt` (:4001/:5174 — `web`'s Vite proxy honors `API_PROXY_TARGET`), so a dev stack can run beside a `teabox.exe` holding :4000. Point `server-alt` at a scratch DB with `DATABASE_URL` for real-data testing; never at `dist-bin/teabox.db`. |
+| `.claude/launch.json` | Dev servers for the preview tools: `server`/`web` (:4000/:5173) and `server-alt`/`web-alt` (:4001/:5174 — `web`'s Vite proxy honors `API_PROXY_TARGET`), so a dev stack can run beside a `teabox.exe` holding :4000; `server-alt-vision-stub` / `server-alt-vision-offline` run it with a canned or unreachable photo-suggestion provider. Point `server-alt` at a scratch DB with `DATABASE_URL` for real-data testing; never at `dist-bin/teabox.db`. |
 | `Docs/windows-test-deploy-setup.md` | Walkthrough for the Windows package: building it, where `teabox.db` actually lives, resetting to a true first run, driving setup from `config.env` instead of the wizard, and hand-generating a fresh database with `prisma migrate deploy` — including two Prisma+SQLite+Windows path gotchas found while writing it (see this file's own gotchas list below). |
 
 ## Two ways to boot the app
@@ -96,6 +96,20 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   Teabox with a live Liberty (the shop keeps using it until cutover) — one-way,
   idempotent, conflicts reported rather than overwritten; every applied run is a
   `SyncRun` row. Design + the recommended cloud path: `Docs/sync-design.md`.
+- **v0.2.7** (2026-12-06) — merged `photo-capture` (0.2.3 Phase A photos, 0.2.4 Phase B
+  photo suggestions — still on hold as a feature, see 0.2.4) into `master` (0.2.5
+  Department, 0.2.6 Colored Tag Mode + consignment period). Both sides kept everywhere:
+  `Store` has `consignmentDays`, the Colored Tag fields and `vision*`; POS lines carry
+  Colored Tag pricing, the price override and the main photo; Settings > Store has both
+  sections. **Migration order fixed:** photo-capture's `20261205174953_vision_suggestions`
+  redefines `Store` with only the columns it knew, so master's two Colored Tag /
+  consignment-period migrations were renamed to sort after it
+  (`20261205180000_colored_tag_mode`, `20261205180100_consignment_days`, content
+  unchanged) and the matching `_prisma_migrations` rows renamed in `dist-bin/teabox.db`
+  (copy before: `dist-bin/arch/teabox-arch20261206-pre-migration-rename.db`) and
+  `server/prisma/dev.db`. Verified: `migrate diff` from migrations to the schema says no
+  difference, both DBs are up to date, and the new exe's fresh database has every column.
+  Previous exe kept as `dist-bin/arch/teabox-0.2.6-pre-merge.exe`.
 - **v0.2.6** (2026-12-05) — **Colored Tag Mode** (Settings > Store, off by default;
   Owner/Admin edit, Manager views, audited). Hidden Treasures marks consignments down
   with colored tags whose colors are tracked **outside** Teabox; Teabox only knows two
@@ -121,8 +135,25 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   (0.2.4, on hold) to `master` without any photo/vision code: intake has a
   **Department** field (`Item.subcategory`, already accepted by `POST /items`) beside
   Category, both with suggestion lists (`GET /items/categories`, new
-  `GET /items/subcategories`). Everything else on that branch is photos/suggestions and
-  stays there. 0.2.4 was skipped on `master` because that branch's exe already carries it.
+  `GET /items/subcategories`). (Both branches carried it; the 0.2.7 merge kept one
+  `/subcategories` route.)
+- **v0.2.4** (2026-12-05) — the document camera arrived and worked first time (item
+  2483-1455, HT-2000000, the first item created in Teabox). Then built **Phase B — photo
+  suggestions**: intake photos go to Claude (Haiku by default; Settings > Store > Photo
+  suggestions, off until switched on, monthly cap), which suggests tag description,
+  category, department, brand/item type and size in the shop's own style; empty fields
+  fill in gold, typed ones are never overwritten; offline jobs wait and retry. Each saved
+  item scores the suggestion field by field (Reports > Photo Suggestions), and
+  `npm run vision:compare` runs Haiku/Sonnet/Opus side by side over photographed items.
+  Intake gained a Department field. Needs `ANTHROPIC_API_KEY` in `config.env`; tested
+  with the stub and a simulated-offline provider only — no real API call made yet (no
+  key on the dev machine). See `server/CLAUDE.md` "Photo suggestions".
+  **Status at end of session: on hold, downgraded to a nice-to-have.** Photo capture
+  works, but real use needs shop infrastructure that doesn't exist yet — a dedicated
+  intake work area with its own lighting and a custom-designed camera holder. Intake
+  works fine without photos, so nothing waits on it. Phase B was built on branch
+  `photo-capture` (`5093fb9`) and merged into `master` in 0.2.7. Don't start Phase C
+  (batch auto-intake) until Drew picks this back up; the resume checklist is at the top of `Docs/cv-intake-design.md`.
 - **v0.2.3** (2026-11-20) — merged the Lost & Found / expiry / year-end work to
   `master`, then drafted `Docs/cv-intake-design.md` (photo capture, Claude-vision
   suggestions, auto-intake). Design only, no code yet. Profiling the dev DB for it showed
@@ -132,6 +163,12 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   (§4.1a, §5.3a): a USB document camera on the Teabox PC; start with Claude Haiku; skip
   fashion-only taggers and hourly-billed trainable services; and a local classifier
   (Phase E) once Phase A has collected photos.
+  Then built **Phase A — real item photos** (branch `photo-capture`): intake camera (live
+  view on `localhost`, or the file picker / phone camera), photos as JPEG files in a
+  `photos/` folder beside the database (keep it with `teabox.db` and the exe), shown on
+  the item page, tag batch and POS cart; the `cv.ts` stub is gone. See `server/CLAUDE.md`
+  / `web/CLAUDE.md` "Item photos". The live camera itself is untested (the app's browser
+  pane blocks cameras) — try it with the real camera before Phase B.
 - **v0.2.2** (2026-11-08) — what Liberty's store "inventory" accounts really are
   (shop purchases + walk-in donations, not expired consignments; no year-to-year
   carry-over; 50/50 store stock produced real payouts — see
@@ -175,56 +212,6 @@ out or tests is distinguishable in the sidebar footer. Do it in `server/`, `web/
 each — it updates `package-lock.json` too), add the session's work under that version
 in "Built beyond the original punch list" above, and rebuild `dist-bin/teabox.exe` if
 the session ends with a build. Minor/major bumps stay Drew's call.
-
-## Next up: merge `photo-capture` into `master` (planned for the session after 2026-12-06)
-
-Drew wants `photo-capture` (0.2.4: item photos + Claude-vision suggestions, Phases A–B of
-`Docs/cv-intake-design.md`, "on hold" as a feature) merged into `master` (0.2.6: Department
-field, Colored Tag Mode, per-store consignment period — `d51478e`). Branch first, merge
-there, bump to **0.2.7** (that session's patch bump; the merged version must be above both
-0.2.4 and 0.2.6). Facts checked 2026-12-06 with `git merge-tree` (read-only):
-
-- Merge base `1cc5393`. `photo-capture` adds 3 commits (`c57b9ee`, `5093fb9`, `b7642bc`);
-  `master` adds `a4efd7c`, `b35bcf0` (a hand-port of photo-capture's Department field —
-  expect duplicate-looking hunks in `IntakePage.tsx`; `items.routes.ts` auto-merges with one
-  `/subcategories` route) and `d51478e`.
-- **19 conflicted files**: root/`server`/`web` `CLAUDE.md`, the migration spec, `config.env.example`,
-  all three `package.json` + `package-lock.json`, `schema.prisma`, `pos.routes.ts`,
-  `settings.routes.ts`, `IntakePage.tsx`, `ItemDetailPage.tsx`, `PosPage.tsx`,
-  `SettingsPage.tsx`, `web/tsconfig.tsbuildinfo`. Auto-merged and looked right:
-  `items.routes.ts` (photos include + pricing + `flipReason(item, days)`), `lib/enums.ts`
-  (`DEFAULT_CONSIGNMENT_DAYS` + `VISION_MODELS`). No photo-capture code uses the old
-  `CONSIGNMENT_DAYS`.
-- **Migration-order trap (must fix, or fresh installs lose columns):** photo-capture's
-  `20261205174953_vision_suggestions` *redefines* `Store` (new table + `INSERT … SELECT` of
-  only the 7 columns it knew) and sorts **after** master's `20261205120000_colored_tag_mode`
-  and `20261205130000_consignment_days`. A fresh DB (incl. the build's `template.db`) applies
-  folder order, so the redefine would drop `coloredTagMode`, `shopperMarkdowns`,
-  `consignorMarkdowns`, `consignmentDays`. Existing DBs are fine (they ran vision first).
-  Recommended fix: rename master's two folders to sort after it (e.g.
-  `20261205180000_colored_tag_mode`, `20261205180100_consignment_days`; content unchanged,
-  so checksums stay the same) and rename the matching `_prisma_migrations.migration_name`
-  rows in `dist-bin/teabox.db` and `server/prisma/dev.db` (archive first), or `migrate deploy`
-  will try to re-add the columns. Then prove it: `npx prisma migrate diff --from-migrations
-  prisma/migrations --to-schema-datamodel prisma/schema.prisma --shadow-database-url
-  file:./shadow-tmp.db` must say "No difference detected", and `migrate deploy` on both DBs
-  must report nothing pending.
-- Resolution hints: `schema.prisma` `Store` keeps master's `consignmentDays` + Colored Tag
-  fields **and** photo-capture's `vision*` fields; `Photo` = photo-capture's model. In
-  `settings.routes.ts` keep master's `PUT /store` handler (photo-capture's still does
-  `data: parsed.data`) and add photo-capture's `GET/PUT /vision`. In `pos.routes.ts` the
-  includes become `{ account: ACCOUNT_FOR_PRICING, photos: MAIN_PHOTO }`.
-  `SettingsPage.tsx` gets both Store-tab sections. Lockfiles: resolve `package.json`
-  (photo-capture's deps, e.g. the Anthropic SDK), then `npm install` + `npm version 0.2.7
-  --no-git-tag-version` in all three packages. `tsbuildinfo`: regenerate.
-- After: typecheck `server`/`web`/`liberty-etl`, `npm run check:migration-spec -- --write`,
-  run the dev stack (`prisma/dev.db` already has every migration), rebuild
-  `dist-bin/teabox.exe`. **Until it's rebuilt, don't start the current exe (the 0.2.4
-  photo-capture build) against `dist-bin/teabox.db` with auto-donate on** — it donates at a
-  fixed 90 days and would re-donate the 1,303 items restored on 2026-12-05.
-- Docs: merge both branches' version entries here (0.2.3/0.2.4 photo work, 0.2.5, 0.2.6,
-  then 0.2.7 = the merge) and in `server/`/`web/CLAUDE.md`; drop the "0.2.4 was skipped on
-  `master`" remark in the v0.2.5 entry.
 
 ## Open TODO — validate with the shop owner (Sherry)
 
@@ -341,6 +328,11 @@ token shape and the intake/POS/account rules that follow from it.
   2000000). New items take one past the store's highest `itemNumber` (floor
   `Store.itemStartNumber`), which is collision-free only because of that invariant —
   keep it in any path that creates items.
+- **Migrations that redefine a table (SQLite `new_X` + `INSERT … SELECT`) copy only the
+  columns they knew.** When merging branches whose migrations touch the same table, check
+  folder order: a fresh database applies them by name, so a redefine that sorts after
+  another branch's `ADD COLUMN` silently drops it (fixed once in 0.2.7). Prove it with
+  `prisma migrate diff --from-migrations … --to-schema-datamodel …`.
 - **Large-table queries (SQLite, ~900k items)**: page server-side; avoid
   `ORDER BY … NULLS LAST` (it stops SQLite using the index — page dated/undated rows as
   two segments instead, see `itemList.service.ts`); scope relation filters before

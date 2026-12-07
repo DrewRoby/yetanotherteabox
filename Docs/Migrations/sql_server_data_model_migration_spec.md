@@ -1,4 +1,4 @@
-<!-- migration-spec-freshness: schema.prisma=56110cef enums.ts=5254387e -->
+<!-- migration-spec-freshness: schema.prisma=140253fc enums.ts=1ac1c2a6 -->
 # Teabox Consignment — Data Model Migration Spec (SQL Server source)
 
 Status: **living document**. Update this file whenever the Prisma schema
@@ -428,6 +428,7 @@ beyond `NOT NULL` and `UNIQUE`) / migration guidance.
 | `consignmentDays` | `Int` | default `90` | The consignment period: unsold this many days after intake, a consignment is the store's (auto-donate, flip to store, Inventory Audit's "expired", Colored Tag Mode's return to full price). Liberty keeps it per price code (`PRICE_CODE.EXPIRE_DT`, days; `PICKUP_DT` the pickup deadline): the main code, 1 "50/50" (825k of 885k items), has `EXPIRE_DT = 120`, `PICKUP_DT = 90`; most others 0 (none), "50/50, 20% off after 60 days" 210. Teabox has one period per store, set from `store.yaml` `store.consignmentDays` — **Hidden Treasures: 120** (Drew, 2026-12-05; matches price code 1). Also `SETUP_CONSIGNMENT_DAYS` in `config.env` for a fresh install. |
 | `coloredTagMode` | `Boolean` | default `false` | **Colored Tag Mode** (0.2.6): separate shopper and consignor markdown schedules for live consignments (`server/src/services/coloredTags.service.ts`). No migration source; leave off and let the owner turn it on in Settings > Store. |
 | `shopperMarkdowns` / `consignorMarkdowns` | `String?` (JSON) | null = built-in defaults | Step lists: shopper `[{ months, percentOff }]` (whole local months from the 1st of the month after intake), consignor `[{ days, percentOff }]` (days from intake). Leave null. The consignor default is Liberty's own `MARKDOWN` schedule for price code 1 ("50/50", 825k of 885k items): `MARKDOWN_PERCENT` is the % of price *remaining*, so 75/50/25 at 30/60/90 days = 25/50/75% off. A shop whose price codes carry a different schedule could load it here; Teabox has one schedule per store, not per price code. |
+| `visionEnabled`, `visionModel`, `visionMonthlyCapCents`, `visionFieldStyle` | | schema defaults | Photo-suggestion settings, changed in Settings > Store; leave at their defaults. `visionFieldStyle` = how the shop fills Description/Brand — `"LIBERTY"` matches Liberty data (brand in the description, item type in Brand), but it's a setting, not migrated data. |
 
 One `Store` row per physical location (§2).
 
@@ -541,13 +542,24 @@ required for correctness — nothing else reads `ItemHistory` for business logic
 
 ### 4.7 `Photo`
 
+Item photos are **JPEG files on disk** under Teabox's photos directory (beside
+`teabox.db` when packaged; `server/var/photos/` in dev), not blobs — see
+`server/src/services/photos.service.ts` and `Docs/cv-intake-design.md` §5.1. Liberty
+stores no item photos, so a Liberty migration writes **no** `Photo` rows.
+
 | Field | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | `String` (cuid) | PK | |
-| `itemId` | `String` | FK → `Item` | |
-| `url` | `String` | required | **A URL/path string, not binary data.** Teabox has no blob storage — if the source SQL Server database stores images as `varbinary(max)`/`image` columns, those must be exported to actual files (local disk path or hosted URL) as a *separate* pre-migration step; there is nowhere in this schema to load raw image bytes. |
-| `source` | `String` | `"MANUAL" \| "CV_STUB"` (convention, not DB-enforced) | Use `"MANUAL"` for every migrated photo — `"CV_STUB"` is reserved for the computer-vision-suggestion stub adapter's own writes (`server/src/adapters/cv.ts`) and doesn't apply to historical data. |
-| `createdAt` | `DateTime` | | Preserve original photo-taken date if known. |
+| `storeId` | `String` | required | |
+| `itemId` | `String?` | FK → `Item` | Null only while an intake is in progress (swept after a day); a migration always sets it. |
+| `role` | `String` | `PHOTO_ROLES` in `enums.ts` (`FRONT`, `LABEL`, `BACK`, `DETAIL`, `OTHER`) | |
+| `sortOrder` | `Int` | default 0 | 0 = the item's main photo. |
+| `path` | `String` | required | Relative to the photos dir, forward slashes (`2026/11/<name>.jpg`); a `<name>_t.jpg` ~320px thumbnail must sit beside it. A source system's images (e.g. `varbinary` columns) must be exported to files first, downscaled to ≤1600px, EXIF stripped. |
+| `width`, `height`, `bytes` | `Int` | required | Of the full-size file. |
+| `sha256` | `String` | required | Hex digest of the full-size file. |
+| `source` | `String` | `CAMERA` \| `UPLOAD` \| `MIGRATED` | Use `MIGRATED` for imported photos. |
+| `createdById` | `String?` | | Null for migrated photos. |
+| `createdAt` | `DateTime` | | Preserve the original photo-taken date if known. |
 
 ### 4.8 `Sale`
 
@@ -655,6 +667,11 @@ Teabox's own record of tag print runs (Reports > Print Queues): one `PrintJob` p
 run, one `PrintJobItem` per tag with a snapshot of what was printed. **Don't migrate
 anything into these** — no source system's print history maps onto them, and the app
 creates them itself.
+
+### 4.13 `VisionJob`
+
+One photo-suggestion request (`server/src/services/vision.service.ts`). **Don't migrate
+anything into it** — it's Teabox's own log of model calls, spend and suggestion accuracy.
 
 ## 5. Cross-entity invariants to validate post-load
 

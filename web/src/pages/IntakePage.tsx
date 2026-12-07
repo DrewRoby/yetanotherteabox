@@ -8,12 +8,9 @@ import { itemNo } from "../lib/itemNumber";
 import { acquisitionLabel, COSTED_ACQUISITIONS, INTAKE_ACQUISITIONS } from "../lib/acquisition";
 import { TagLabel } from "../components/TagLabel";
 import { AccountPicker, type AccountOption } from "../components/AccountPicker";
-
-interface CvSuggestion {
-  brand?: string;
-  category?: string;
-  confidence: number;
-}
+import { PhotoCapture, photosReady, releasePhotos, type IntakePhoto } from "../components/PhotoCapture";
+import { PhotoThumb } from "../components/PhotoThumb";
+import { FLAG_TEXT, useVisionSuggestions, type VisionField } from "../lib/useVisionSuggestions";
 
 interface QueuedTicket {
   itemId: string;
@@ -23,6 +20,7 @@ interface QueuedTicket {
   category: string;
   size: string;
   price: number;
+  photoId: string | null; // main photo, shown beside the tag preview
 }
 
 const ACCOUNT_SCOPED_ROLES = ["CONSIGNOR", "BOOTH_OWNER"];
@@ -48,8 +46,8 @@ export function IntakePage() {
   const [brand, setBrand] = useState("");
   const [size, setSize] = useState("");
   const [price, setPrice] = useState("");
-  const [suggestion, setSuggestion] = useState<CvSuggestion | null>(null);
-  const [capturing, setCapturing] = useState(false);
+  // Photos for the item being entered — uploaded as they're taken, attached on Save.
+  const [photos, setPhotos] = useState<IntakePhoto[]>([]);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<{ sku: string; tagNumber: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,8 +69,35 @@ export function IntakePage() {
     !isAccountScoped && !!selectedAccount && (selectedAccount.accountType === "STORE" || !!selectedAccount.isStoreAccount);
   const costed = COSTED_ACQUISITIONS.includes(acquired);
 
-  // Suggestion lists for the Category / Department boxes (Category's endpoint is staff-only;
-  // account-scoped roles just type).
+  const uploadedPhotoIds = photos.filter((p) => p.status === "done" && p.id).map((p) => p.id!);
+  const photosBusy = !photosReady(photos);
+
+  // Photo suggestions (lib/useVisionSuggestions.ts): fills empty fields from the photos.
+  const vision = useVisionSuggestions({
+    photos,
+    values: { description, category, subcategory, brand, size },
+    setters: {
+      description: setDescription,
+      category: setCategory,
+      subcategory: setSubcategory,
+      brand: setBrand,
+      size: setSize,
+    },
+    disabled: !accountReady,
+  });
+  const fieldProps = (field: VisionField, value: string, set: (v: string) => void) => ({
+    field,
+    value,
+    onChange: (v: string) => {
+      set(v);
+      vision.markEdited(field);
+    },
+    suggested: vision.suggested.has(field),
+    hint: vision.hints[field],
+    onUseHint: () => vision.acceptHint(field),
+  });
+
+  // Lists for the Category / Department boxes (staff only; account-scoped roles just type).
   const [categories, setCategories] = useState<string[]>([]);
   const [departments, setDepartments] = useState<string[]>([]);
   useEffect(() => {
@@ -80,18 +105,6 @@ export function IntakePage() {
     api.get<string[]>("/items/subcategories").then(setDepartments).catch(() => undefined);
     if (!isAccountScoped) api.get<string[]>("/items/categories").then(setCategories).catch(() => undefined);
   }, [user, isAccountScoped]);
-
-  async function handleCapture() {
-    setCapturing(true);
-    try {
-      const s = await api.post<CvSuggestion>("/items/suggest-metadata", { photoUrl: "local-capture-stub" });
-      setSuggestion(s);
-      if (s.brand) setBrand(s.brand);
-      if (s.category) setCategory(s.category);
-    } finally {
-      setCapturing(false);
-    }
-  }
 
   async function handleSave() {
     setError(null);
@@ -118,6 +131,8 @@ export function IntakePage() {
           size: size || undefined,
           price: Number(price),
           accountId: isAccountScoped ? undefined : selectedAccount?.id,
+          photoIds: uploadedPhotoIds.length ? uploadedPhotoIds : undefined,
+          ...vision.saveFields(),
           ...(storeOwned ? { consignmentType: acquired, ...(costed && cost !== "" ? { cost: Number(cost) } : {}) } : {}),
         }
       );
@@ -132,6 +147,7 @@ export function IntakePage() {
           category: res.item.category,
           size: res.item.size || "",
           price: res.item.price,
+          photoId: uploadedPhotoIds[0] ?? null,
         },
       ]);
       setPrintedCount(null);
@@ -142,7 +158,9 @@ export function IntakePage() {
       setSize("");
       setPrice("");
       setCost("");
-      setSuggestion(null);
+      releasePhotos(photos);
+      setPhotos([]);
+      vision.reset();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Could not save item.");
     } finally {
@@ -177,8 +195,13 @@ export function IntakePage() {
           <Button variant="secondary" onClick={() => navigate(-1)}>
             Discard
           </Button>
-          <Button onClick={handleSave} disabled={!accountReady || !description || !category || !price || (storeOwned && !acquired) || saving}>
-            {saving ? "Saving…" : "Save Item"}
+          <Button
+            onClick={handleSave}
+            disabled={
+              !accountReady || !description || !category || !price || (storeOwned && !acquired) || saving || photosBusy
+            }
+          >
+            {saving ? "Saving…" : photosBusy ? "Uploading photo…" : "Save Item"}
           </Button>
         </div>
       </div>
@@ -265,24 +288,9 @@ export function IntakePage() {
       <fieldset disabled={!accountReady} className="grid grid-cols-[400px_1fr] gap-6 disabled:opacity-50">
         <div className="flex flex-col gap-5">
           <Card>
-            <h3 className="text-xs uppercase font-bold border-b border-gray-100 pb-2 mb-3">Intake Capture</h3>
-            <div className="border border-ink h-56 flex items-center justify-center text-gray-400 relative">
-              <span className="absolute top-0 right-0 bg-crimson text-white text-[10px] px-2 py-1 font-bold uppercase">
-                Live View
-              </span>
-              <div className="text-center">
-                <div className="text-4xl mb-2 text-gold">📷</div>
-                <p className="text-xs uppercase">{capturing ? "Analyzing…" : "Awaiting Focus"}</p>
-              </div>
-            </div>
-            <Button className="w-full mt-3" onClick={handleCapture} disabled={capturing}>
-              Capture Image
-            </Button>
-            {suggestion && (
-              <p className="text-[11px] text-gray-500 mt-2">
-                CV suggestion applied (confidence {(suggestion.confidence * 100).toFixed(0)}%).
-              </p>
-            )}
+            <h3 className="text-xs uppercase font-bold border-b border-gray-100 pb-2 mb-3">Intake Photos</h3>
+            <PhotoCapture photos={photos} setPhotos={setPhotos} disabled={!accountReady} />
+            <VisionBanner vision={vision} hasPhotos={uploadedPhotoIds.length > 0} />
           </Card>
           <Card>
             <label className="block text-xs font-bold uppercase mb-2">Barcode / SKU</label>
@@ -301,35 +309,26 @@ export function IntakePage() {
         <div className="flex flex-col gap-5">
           <Card>
             <h3 className="text-xs uppercase font-bold mb-3">Description Draft</h3>
-            <textarea
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              className="w-full h-20 border border-ink p-2 bg-gray-50"
+            <SuggestibleField
+              {...fieldProps("description", description, setDescription)}
+              label="Tag description"
+              multiline
               placeholder="Vintage Levi's 501 Denim Jeans, Button Fly..."
             />
             <div className="grid grid-cols-2 gap-4 mt-4">
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-500">Category</label>
-                <input value={category} onChange={(e) => setCategory(e.target.value)} className="w-full border border-ink p-2" list="intake-categories" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-500">Department</label>
-                <input
-                  value={subcategory}
-                  onChange={(e) => setSubcategory(e.target.value)}
-                  className="w-full border border-ink p-2"
-                  list="intake-departments"
-                  placeholder="e.g. LADIES"
-                />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-500">Brand</label>
-                <input value={brand} onChange={(e) => setBrand(e.target.value)} className="w-full border border-ink p-2" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-gray-500">Size</label>
-                <input value={size} onChange={(e) => setSize(e.target.value)} className="w-full border border-ink p-2" placeholder="e.g. M, 32x30" />
-              </div>
+              <SuggestibleField {...fieldProps("category", category, setCategory)} label="Category" list="intake-categories" />
+              <SuggestibleField
+                {...fieldProps("subcategory", subcategory, setSubcategory)}
+                label="Department"
+                list="intake-departments"
+                placeholder="e.g. LADIES"
+              />
+              <SuggestibleField
+                {...fieldProps("brand", brand, setBrand)}
+                label={vision.status?.fieldStyle === "LIBERTY" ? "Item type (Brand field)" : "Brand"}
+                placeholder={vision.status?.fieldStyle === "LIBERTY" ? "e.g. Top, Pants" : undefined}
+              />
+              <SuggestibleField {...fieldProps("size", size, setSize)} label="Size" placeholder="e.g. M, 32x30" />
             </div>
             <datalist id="intake-categories">
               {categories.map((c) => (
@@ -384,17 +383,99 @@ export function IntakePage() {
 
 function TagPreview({ ticket, onRemove }: { ticket: QueuedTicket; onRemove: () => void }) {
   return (
-    <TagLabel
-      tag={ticket}
-      corner={
-        <button
-          onClick={onRemove}
-          title="Remove from batch (won't delete the item)"
-          className="text-gray-400 hover:text-crimson text-xs leading-none"
-        >
-          ✕
-        </button>
-      }
-    />
+    <div className="flex gap-2 items-start">
+      {ticket.photoId && <PhotoThumb id={ticket.photoId} size={56} />}
+      <TagLabel
+        tag={ticket}
+        corner={
+          <button
+            onClick={onRemove}
+            title="Remove from batch (won't delete the item)"
+            className="text-gray-400 hover:text-crimson text-xs leading-none"
+          >
+            ✕
+          </button>
+        }
+      />
+    </div>
+  );
+}
+
+// One intake field that photo suggestions can fill: a gold left edge while it holds an
+// untouched suggestion, and a "Suggested: … Use" hint when the suggestion wasn't applied
+// (the clerk had typed something else, or the model wasn't sure).
+function SuggestibleField({
+  label,
+  value,
+  onChange,
+  suggested,
+  hint,
+  onUseHint,
+  placeholder,
+  list,
+  multiline = false,
+}: {
+  field: VisionField;
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  suggested: boolean;
+  hint?: string;
+  onUseHint: () => void;
+  placeholder?: string;
+  list?: string;
+  multiline?: boolean;
+}) {
+  const cls = `w-full border border-ink p-2 ${suggested ? "border-l-4 border-l-gold bg-gold/5" : multiline ? "bg-gray-50" : ""}`;
+  return (
+    <div>
+      <label className="block text-[10px] font-bold uppercase text-gray-500">
+        {label}
+        {suggested && <span className="ml-2 normal-case font-normal text-gold">from photos</span>}
+      </label>
+      {multiline ? (
+        <textarea value={value} onChange={(e) => onChange(e.target.value)} className={`${cls} h-20`} placeholder={placeholder} />
+      ) : (
+        <input value={value} onChange={(e) => onChange(e.target.value)} className={cls} placeholder={placeholder} list={list} />
+      )}
+      {hint && (
+        <div className="text-[11px] text-gray-500 mt-1">
+          Suggested: <span className="font-semibold text-ink">{hint}</span>{" "}
+          <button type="button" onClick={onUseHint} className="underline text-crimson">
+            Use
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// What the photo suggestion is doing, under the photos.
+function VisionBanner({ vision, hasPhotos }: { vision: ReturnType<typeof useVisionSuggestions>; hasPhotos: boolean }) {
+  const { status, job, requestError } = vision;
+  if (!status?.available || !hasPhotos) return null;
+  const line = (text: string, tone = "text-gray-500") => <p className={`text-[11px] mt-2 ${tone}`}>{text}</p>;
+  if (requestError) return line(`Suggestions: ${requestError}`, "text-crimson");
+  if (!job) return line("Reading photos…");
+  if (job.status === "QUEUED" && job.waitingReason) return line("Suggestions offline — enter by hand; they'll arrive if the connection comes back.");
+  if (job.status === "QUEUED" || job.status === "RUNNING") return line("Reading photos…");
+  if (job.status === "FAILED" || job.status === "SKIPPED") return line(`No suggestions: ${job.error ?? "unavailable"}.`);
+  const s = job.suggestion;
+  if (!s) return null;
+  const filled = Object.keys(s.fields).length;
+  return (
+    <div className="mt-2 space-y-1">
+      {line(
+        filled
+          ? "Filled from photos — check the gold fields before saving."
+          : "Couldn't suggest anything from these photos — try a label close-up (L)."
+      )}
+      {s.flags.map((f) => (
+        <p key={f} className="text-[11px] text-crimson font-semibold">
+          {FLAG_TEXT[f] ?? f}
+        </p>
+      ))}
+      {s.note && <p className="text-[11px] text-gray-600 italic">{s.note}</p>}
+    </div>
   );
 }

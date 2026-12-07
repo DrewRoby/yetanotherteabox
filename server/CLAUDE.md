@@ -30,10 +30,12 @@ no shared package).
 
 - `User` — auth identity only (email/passwordHash/name, plus `badgeCodeHash`/`badgeIssuedAt` for sign-in-sheet badges — see "Sign-in-sheet badges" below). Never carries roles directly.
 - `UserRole` — `(userId, role, storeId, accountId?)`. One row per role a person holds; a user with both `MANAGER` and `CONSIGNOR` rows still only acts as one per session. `accountId` set for account-scoped roles (Consignor/Vendor/Donor/Booth Owner) — links the grant to the `Account` it acts on.
-- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values"). `autoDonate` (see "Consignment expiry"); `coloredTagMode` + `shopperMarkdowns`/`consignorMarkdowns` (see "Colored Tag Mode").
+- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values"). `autoDonate` (see "Consignment expiry"); `coloredTagMode` + `shopperMarkdowns`/`consignorMarkdowns` (see "Colored Tag Mode"); `vision*` = photo-suggestion settings (see "Photo suggestions").
 - `Account` — polymorphic party items/payouts attach to: `accountType ∈ {CONSIGNOR, VENDOR, DONOR, BOOTH_OWNER, STORE, HOLDING}` (`HOLDING` = Lost & Found — see "Lost & Found" under Accounts). Every store has exactly one `STORE`-type account (store-owned inventory) so intake always has a target. `isStoreAccount` flags *additional* store-owned accounts (a shop's per-year "2019 Inventory" buckets, kept separate for their history) under an ordinary `CONSIGNOR`/`VENDOR`/`BOOTH_OWNER` type. **`isBalanceBearing()` (`src/services/accounts.service.ts`) is the one rule for "is this account owed money"** — balance-bearing type *and* not flagged; checkout credits, payouts, `serializeAccount()`'s balance stripping (Donor/Store/flagged — removed from the API response, not just hidden in the UI) and the dashboard's pending-payout total (`BALANCE_BEARING_WHERE`) all use it. Don't test `BALANCE_BEARING_ACCOUNT_TYPES` alone. `isActive` = dormant flag (see "Active flag" under Accounts). `lastSaleAt` is denormalized (see Accounts). `accountNumber` (`@@unique([storeId, accountNumber])`) is the number staff know an account by and `nextItemNumber` its item-tag counter — see "Account and tag numbers". `mailingAddress` (free text, like `Store.location`) and `paymentMethod` have **no current write path** — populated only by direct SQL (e.g. a migration), not reachable via any route or UI today.
 - `Item` — `accountId` is **required** (no intake without an account). `status ∈ {PENDING, AVAILABLE, SOLD, DONATED, DISPOSED, RETURNED}`. `consignmentType` = how the store got a store-owned item (`CONSIGNMENT_TYPES`: Buy-Outright, Trade, Walk-in Donation, Expired Consignment; null = consigned) and `cost` its cost basis — set at intake (store-owned accounts only) or by a Manager+ edit; see "Consignment expiry, flips and acquisition". `donatedAt` / `flippedAt` stamp donation and flip-to-store. `sku` is also the barcode value (see below) — POS scan lookup, the printed tag, and the web `Barcode` component all key off it. `itemNumber` (`@@unique([storeId, itemNumber])`) is the number encoded in `sku` — see "Barcode values" for the invariant. `tagAccountNumber`/`accountItemNumber` are the human item number "4545-12" — see "Account and tag numbers". `soldAt`/`paidOutAt` are denormalized latest sale/payout dates for list sorting (see "Item lists"). `claimedAt` = when the item was claimed off a Lost & Found account (see Accounts).
-- `ItemHistory`, `Photo`, `Sale`, `Device`, `Heartbeat` — as named.
+- `ItemHistory`, `Sale`, `Device`, `Heartbeat` — as named.
+- `VisionJob` — one photo-suggestion model call: photos sent, status, mapped suggestion, tokens/estimated cost, and per-field outcome once the item is saved. See "Photo suggestions".
+- `Photo` — an item photo: a JPEG **file** under the photos dir plus this row (`path`, `role`, `sortOrder` 0 = main, size, sha256). `itemId` is null while an intake is still being entered. See "Item photos" below.
 - `Payout` — `payoutNumber` is the human-facing "Payout #" (migrated payouts keep the source system's number; new ones `nextPayoutNumber()`).
 - `PayoutLine` — itemization of a `Payout`; a `Sale` with a line counts as paid out. See "Accounts" below.
 - `Sale.transactionId` — the ticket (one checkout); see "POS" and "Reports". `Sale.consignorPrice` (null = `salePrice`) / `Sale.listPrice` — see "Colored Tag Mode".
@@ -517,11 +519,89 @@ and their times are posting times; the UI says so. `/inventory-aging` and `/payo
 sign-in-sheet badge endpoints (`/sign-in-sheet`, `/sign-in-sheet/issue`,
 `/sign-in-sheet/:userId`) — see "Sign-in-sheet badges" above.
 
+## Item photos (`src/services/photos.service.ts`, `src/routes/photos.routes.ts`, 2026-11-20)
+
+Phase A of `Docs/cv-intake-design.md` (real photos, no AI yet). Files live under
+`PHOTOS_DIR`: `TEABOX_PHOTOS_DIR`, which `bootstrap.ts` sets to `photos/` beside the
+database when packaged (the Windows exe's folder; `~/.local/share/teabox/photos` on Linux),
+else `server/var/photos` (gitignored). Layout `<yyyy>/<mm>/<random>.jpg` + `_t.jpg`
+thumbnail. **No native image library** (sharp etc. can't be bundled cleanly by pkg): the
+browser downscales to 1600px, makes the 320px thumbnail and re-encodes
+(`web/src/lib/photoImage.ts`); the server only checks each upload is a well-formed JPEG
+(`image-size`, ≤4096px) and strips APPn metadata segments except JFIF/Adobe
+(`stripJpegMetadata` — phones put GPS in EXIF).
+
+- `POST /photos` (multipart `photo` + `thumb`, fields `role`, `source`, optional `itemId`;
+  `multer` 2.x, memory storage, 6 MB): staff + Consignor/Booth Owner (the intake roles).
+  Without `itemId` the photo is **unattached** — `POST /items { photoIds }` attaches the
+  uploader's own unattached photos in the given order inside the intake transaction
+  (`attachIntakePhotos`; anything else 400s the whole intake). With `itemId` (staff only)
+  it's appended to a saved item, audited `ADD_PHOTO`. Max 12 per item.
+- `GET /photos/:id[?thumb=1]` — `canViewPhoto()`: staff and **Register** see the store's
+  photos (POS shows them), account-scoped sessions their own items', unattached ones only
+  their uploader; anything else 404s. `Cache-Control: private, no-cache` + ETag on
+  purpose: the browser cache is keyed by URL, not session, so `max-age` would hand a
+  cached photo to the next person signed in on a shared PC without asking the server.
+- `PATCH /photos/:id { main: true }` (staff, `MAIN_PHOTO`), `DELETE /photos/:id`
+  (uploader for unattached, staff for attached, `DELETE_PHOTO`). Deleting an item deletes
+  its photos' rows and files.
+- `startPhotoSweepTimer()` (`index.ts`) removes unattached photos older than a day
+  (intakes never saved), rows and files.
+- `GET /items/:id` returns `photos` (main first); POS `/lookup` and `/inventory-search`
+  return the main photo id (`MAIN_PHOTO` in `pos.routes.ts`). The old `adapters/cv.ts`
+  stub and `POST /items/suggest-metadata` are gone; Phase B is "Photo suggestions" below.
+
+## Photo suggestions (`src/services/vision.service.ts`, `src/adapters/vision.ts`, 2026-12-05)
+
+Phase B of `Docs/cv-intake-design.md`: intake photos → suggested tag description,
+category, department (subcategory), brand and size, from the Claude API.
+
+- **Settings** (`GET/PUT /settings/vision`, view Manager+, edit Owner/Admin, audited
+  `ENABLE_`/`DISABLE_VISION`, `UPDATE_VISION`): `Store.visionEnabled` (off by default),
+  `visionModel` (`VISION_MODELS`, default `claude-haiku-5-5`), `visionMonthlyCapCents`
+  (default $20; past it new jobs are `SKIPPED`), `visionFieldStyle` (`LIBERTY` =
+  Hidden Treasures' habit: description starts with the brand, the Brand column holds the
+  item type; `STANDARD` = plain meaning). The **API key is never stored or shown in the
+  app** — `ANTHROPIC_API_KEY` in the environment (`config.env` beside the exe); the
+  settings only report whether one is present.
+- **Adapter** (`adapters/vision.ts`): `claude` provider — `client.beta.messages.parse`
+  with the photos as base64 images, a cached store-specific system prompt, effort `low`,
+  and structured output (`betaZodOutputFormat(VisionSuggestionSchema)`; that schema uses
+  `zod/v4` because the SDK helper is typed for zod 4 — the rest of the server stays on
+  zod 3). Sonnet/Opus send the server-side refusal fallback (`fallbacks: "default"`);
+  Haiku has none. Errors are mapped to `VisionError(retryable)`: connection, 429 and 5xx
+  retry; auth, 400, refusal and unreadable output fail. `stub` provider when there's no
+  key or `TEABOX_VISION_STUB` is set (`=demo` returns a canned suggestion — used by
+  `.claude/launch.json`'s `server-alt-vision-stub`; `server-alt-vision-offline` points a
+  fake key at a dead address to exercise the offline path).
+- **Prompt context** (`buildContext`, cached 6h per store/style): the store's categories
+  and departments from the last two years (most-used first), and ~40 recent items as
+  style examples. `mapSuggestion()` maps semantic answers onto columns per field style
+  and **drops a category/department that isn't one of the store's own values**; fields
+  under 0.5 confidence come back as `lowConfidence` (the page shows them as hints).
+- **Jobs** (`/vision` routes, intake roles): `GET /status`; `POST /jobs { photoIds }`
+  (≤4 used, each must pass `canViewPhoto`; 409 when off or no key; 429 past 120/user/hour;
+  `SKIPPED` past the cap); `GET /jobs/:id` (creator, or any staff). In-process worker,
+  2 at a time (`kickVisionWorker`, `startVisionWorker` in `index.ts`): claims QUEUED jobs
+  with an `updateMany` guard, retries retryable failures with backoff (15s doubling, max
+  5 min, 6 attempts), resets RUNNING → QUEUED on start, and marks jobs still QUEUED after
+  a day `SKIPPED`. Offline never blocks intake.
+- **Outcomes**: `POST /items` takes `visionJobId` + `visionApplied` (fields the page
+  filled); `linkJobToItem()` scores each suggested field against what was saved
+  (`match`/`differ`/`missing`), or the worker does when the suggestion lands after the
+  save. `GET /reports/vision?days=` (Manager+) summarizes spend (estimated from
+  `VISION_MODEL_PRICES` — Anthropic's bill is the real figure), statuses, per-model cost
+  and per-field match rates. `GET /items/subcategories` feeds the intake Department list.
+- **`npm run vision:compare -- [--models haiku,sonnet,opus] [--limit 50] [--yes]`**
+  (`scripts/vision-compare.ts`): runs each model over already-photographed items with the
+  app's exact prompt and prints per-field exact-match rates, latency and cost. Read-only;
+  a dry run unless `--yes` (billed calls).
+
 ## Adapters (`src/adapters/`) — all stubs, all swappable
 
 `printer.ts` (writes rendered tag tickets to a print-jobs dir instead of talking ZPL/
-ESC/POS to a real label printer — see "Ticket printing" above), `cv.ts` (canned brand/
-category suggestions), `email.ts` (logs instead of sending), `cloudSync.ts` (stamps
+ESC/POS to a real label printer — see "Ticket printing" above), `vision.ts` (real Claude
+API calls when a key is set, else a stub — see "Photo suggestions"), `email.ts` (logs instead of sending), `cloudSync.ts` (stamps
 `Heartbeat.lastSyncedAt` locally instead of pushing to Azure/DO). Each keeps the
 interface a real integration would use.
 

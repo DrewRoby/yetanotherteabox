@@ -3,6 +3,7 @@ import { api, ApiError } from "../api/client";
 import { Button, Card } from "../components/Card";
 import { itemNo } from "../lib/itemNumber";
 import { type ItemPricing, shopperLabel } from "../lib/coloredTags";
+import { PhotoThumb } from "../components/PhotoThumb";
 
 // Lazy: pulls in the @zxing/browser decoder, which is sizable and only needed once
 // someone actually opens the camera scanner.
@@ -18,6 +19,7 @@ interface CartItem {
   expectedPrice: number; // the shopper price (Colored Tag Mode) or tag price
   tagPrice: number;
   pricingNote: string | null; // shopperLabel() — markdown / expired note
+  photoId: string | null; // main photo — to check the item against its tag
 }
 
 interface SearchResult {
@@ -29,6 +31,7 @@ interface SearchResult {
   price: number;
   account: { name: string };
   pricing?: ItemPricing; // absent on a just-flipped item (store stock: tag price)
+  photos?: { id: string }[]; // main photo only (server: MAIN_PHOTO in pos.routes.ts)
 }
 type PosItem = SearchResult;
 
@@ -132,6 +135,7 @@ export function PosPage() {
         expectedPrice: expected,
         tagPrice: item.price,
         pricingNote: item.pricing ? shopperLabel(item.pricing) : null,
+        photoId: item.photos?.[0]?.id ?? null,
       },
     ]);
   }
@@ -213,18 +217,23 @@ export function PosPage() {
               {cart.map((item) => (
                 <tr key={item.itemId} className="border-b border-gray-100 even:bg-bone/40">
                   <td className="p-3">
-                    <span className="font-bold block">{item.description}</span>
-                    <span className="text-[10px] text-gray-500">
-                      Item # {item.itemNo} <span className="text-gold font-bold">|</span> {item.accountName}
-                    </span>
-                    {item.pricingNote && (
-                      <span className="block text-[11px] font-bold text-crimson">
-                        {item.pricingNote}
-                        {item.expectedPrice !== item.tagPrice && (
-                          <span className="font-normal text-gray-500"> (tag ${item.tagPrice.toFixed(2)})</span>
+                    <div className="flex gap-3 items-center">
+                      {item.photoId && <PhotoThumb id={item.photoId} size={44} />}
+                      <div>
+                        <span className="font-bold block">{item.description}</span>
+                        <span className="text-[10px] text-gray-500">
+                          Item # {item.itemNo} <span className="text-gold font-bold">|</span> {item.accountName}
+                        </span>
+                        {item.pricingNote && (
+                          <span className="block text-[11px] font-bold text-crimson">
+                            {item.pricingNote}
+                            {item.expectedPrice !== item.tagPrice && (
+                              <span className="font-normal text-gray-500"> (tag ${item.tagPrice.toFixed(2)})</span>
+                            )}
+                          </span>
                         )}
-                      </span>
-                    )}
+                      </div>
+                    </div>
                   </td>
                   <td className="p-3">
                     <PriceCell
@@ -349,10 +358,13 @@ function SearchModal({
               onClick={() => onSelect(r)}
               className="w-full text-left border-b border-gray-100 py-3 px-2 hover:bg-bone flex justify-between items-center"
             >
-              <div>
-                <div className="font-bold text-sm">{r.description}</div>
-                <div className="text-[11px] text-gray-500">
-                  Item # {itemNo(r)} · {r.account.name}
+              <div className="flex gap-3 items-center">
+                {r.photos?.[0] && <PhotoThumb id={r.photos[0].id} size={40} />}
+                <div>
+                  <div className="font-bold text-sm">{r.description}</div>
+                  <div className="text-[11px] text-gray-500">
+                    Item # {itemNo(r)} · {r.account.name}
+                  </div>
                 </div>
               </div>
               <div className="text-right">

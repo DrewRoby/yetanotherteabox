@@ -20,6 +20,7 @@ import { recordAudit } from "../lib/audit";
 import { issueBadges, listBadgeEligibleUsers, revokeBadge } from "../services/badge.service";
 import { listPayouts, payoutListQuery, payoutStatement, statementQuery } from "../services/payoutReport.service";
 import { activeTotals, auditItems, type Filters as AuditFilters } from "../services/inventoryAudit.service";
+import { visionReport } from "../services/vision.service";
 
 export const reportsRouter = Router();
 reportsRouter.use(authenticate);
@@ -83,6 +84,12 @@ function summaryParams(query: Record<string, unknown>) {
 
 // Daily Sales Summary: the day / week-to-date / year-to-date comparables (each vs last
 // year) plus a per-day ledger with each day's YoY comparable. See salesReport.service.ts.
+// Photo suggestions: spend, job counts and per-field accuracy (services/vision.service.ts).
+reportsRouter.get("/vision", requireRole(...REPORT_ROLES), async (req, res) => {
+  const days = Math.min(365, Math.max(1, Number(req.query.days) || 30));
+  res.json(await visionReport(req.session!.storeId, days));
+});
+
 reportsRouter.get("/sales-summary", requireRole(...REPORT_ROLES), async (req, res) => {
   const { asOf, days } = summaryParams(req.query);
   const storeId = req.session!.storeId;

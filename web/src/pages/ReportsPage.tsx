@@ -8,6 +8,7 @@ import { PrintQueues, type PrintQueueFilters } from "./reports/PrintQueues";
 import { PayoutsReport } from "./reports/PayoutsReport";
 import { ActiveItemsReport } from "./reports/ActiveItemsReport";
 import { YearEndInventory } from "./reports/YearEndInventory";
+import { VisionReport } from "./reports/VisionReport";
 import { todayKey } from "./reports/reportFormat";
 
 const TABS = [
@@ -19,6 +20,7 @@ const TABS = [
   { key: "sign-in", label: "Employee Sign-In Sheet" },
   { key: "barcode", label: "Barcode Generator" },
   { key: "print", label: "Print Queues" },
+  { key: "vision", label: "Photo Suggestions" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
 
@@ -98,6 +100,7 @@ export function ReportsPage() {
       {tab === "year-end" && <YearEndInventory />}
       {tab === "sign-in" && <SignInSheet />}
       {tab === "barcode" && <BarcodeGenerator />}
+      {tab === "vision" && <VisionReport />}
       {tab === "print" && (
         <PrintQueues
           jobId={params.get("job")}
