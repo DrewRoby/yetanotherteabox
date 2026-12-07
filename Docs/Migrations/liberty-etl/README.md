@@ -37,6 +37,18 @@ previous DB. Accounts were matched by `legacyId`, or by name + `createdAt` if th
 was none. Between 2026-10-11 and 10-13 schema changes were instead applied in place
 (`prisma migrate deploy` plus the `repair-ledger`/`backfill-transactions` scripts
 below). That still works when a re-run isn't wanted.
+**2026-12-06 re-run** from the 2026-12-04 backup (`Rwdback/20261205/RWD.BAK`, restored
+straight from the repo folder): 3,657 accounts, 888,462 items, 863,127 sales, 55,507
+payouts, 569,909 payout lines, 6 logins, 14½ minutes, `validate` all OK. Built in a
+scratch file first, then swapped in (old file:
+`dist-bin/arch/teabox-arch20261206-pre-remigration.db`). Carried over with
+`npm run carry-over -- <old db> <new db> [--dry-run]` (`scripts/carry-over.cjs`):
+2,265 deactivations (by `legacyId`), 5 badges, and the Store's Colored Tag Mode and
+photo-suggestion settings (the 120-day period and auto-donate come from `store.yaml`).
+The 3 Teabox-made items (HT-2000000…2) were dropped on purpose (Drew), so numbering
+restarts at HT-2000000; their photo files are in `dist-bin/arch/photos-arch20261206-ht-items/`.
+The previous automatic donations aren't carried — the exe's first auto-donate pass
+redoes them at 120 days (4,358 on a test start).
 
 - **The `CLIENT_TYPE_ID = 3` ("Store Account") accounts** (~46 rows, at least 3
   different real meanings mixed under one type code) are **migrated as `CONSIGNOR`

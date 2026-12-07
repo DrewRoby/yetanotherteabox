@@ -32,7 +32,7 @@ this was clarified (2026-11-07).
 | `install.bat`, `dist-bin/teabox.exe`, `config.env.example` | Windows x64 build for on-site test deploys (portable: exe/config/db stay together, no XDG dir). Built with `cd server && npm run build:windows` — works cross-built from Linux or run natively on Windows under Git Bash. See README's "Windows test-deploy build" and `Docs/windows-test-deploy-setup.md` for first-run/reset/config-driven-setup details. |
 | `wireframes/` | Reference mockups (Ming Dynasty theme: crimson `#b91c1c`, gold `#d4af37`, ink `#1a1a1a`, bone `#f8f3e7`). |
 | `*_document.md`, `tasks.json` | Original spec. Consult before adding features not yet built (e.g. marketplace) to check intended shape. |
-| `Docs/Migrations/` | Living specs for migrating another shop's data into Teabox — `sql_server_data_model_migration_spec.md` (first source: Liberty by ResaleWorld) plus `liberty-etl/` (the actual profiling/transform/load tool, not shipped product code). Update the spec alongside `schema.prisma`/`enums.ts` changes that affect what a migration must produce, then run `cd server && npm run check:migration-spec -- --write` to re-stamp it (plain `npm run check:migration-spec` fails if the spec is stale relative to those two files). `liberty-etl/README.md` covers running it on Windows against a native SQL Server Express restore. `dist-bin/teabox.db` holds Hidden Treasures' real data migrated from Liberty (last fully re-migrated 2026-11-07 from the 2026-11-04 backup), but it is **a development database, not production** — see "Project status" below. Schema changes can be applied in place (`prisma migrate deploy`) or by re-migrating; copy the old file into `dist-bin/arch/` first either way. |
+| `Docs/Migrations/` | Living specs for migrating another shop's data into Teabox — `sql_server_data_model_migration_spec.md` (first source: Liberty by ResaleWorld) plus `liberty-etl/` (the actual profiling/transform/load tool, not shipped product code). Update the spec alongside `schema.prisma`/`enums.ts` changes that affect what a migration must produce, then run `cd server && npm run check:migration-spec -- --write` to re-stamp it (plain `npm run check:migration-spec` fails if the spec is stale relative to those two files). `liberty-etl/README.md` covers running it on Windows against a native SQL Server Express restore. `dist-bin/teabox.db` holds Hidden Treasures' real data migrated from Liberty (last fully re-migrated 2026-12-06 from the 2026-12-04 backup), but it is **a development database, not production** — see "Project status" below. Schema changes can be applied in place (`prisma migrate deploy`) or by re-migrating; copy the old file into `dist-bin/arch/` first either way. |
 | `Docs/sync-design.md` | How syncing works today (Liberty → Teabox reconcile) and the recommended path for the cloud: snapshot backups for DR, an outbox journal for the Phase 3 aggregate, and a reconcile pass as the safety net. Read before building any sync/backup. |
 | `Docs/cv-intake-design.md` | Design (2026-11-20; Phase A — real item photos — and Phase B — photo suggestions — built; batch auto-intake not yet; **whole effort on hold as a nice-to-have since 2026-12-05**, pending a physical intake station) for real photo capture, Claude-vision field suggestions and photos-first batch "auto-intake", replacing the `adapters/cv.ts` stub. Phased: photos → suggestions (model chosen by an eval over real photographed intakes) → batch review grid. Read before touching intake photos or vision. |
 | `RELEASE_NOTES-v020.md` | Per-version notes, newest first (Drew's file, with his own annotations — the 0.2.0 notes; was `RELEASE_NOTES.md`). The version lives in `server/`, `web/` and `liberty-etl`'s `package.json` + `package-lock.json` (bump all three together: `npm version <x.y.z> --no-git-tag-version` in each); the web build shows it in the sidebar footer. **Bump the patch number once per working session** (see "Versioning" below). |
@@ -110,6 +110,13 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   `server/prisma/dev.db`. Verified: `migrate diff` from migrations to the schema says no
   difference, both DBs are up to date, and the new exe's fresh database has every column.
   Previous exe kept as `dist-bin/arch/teabox-0.2.6-pre-merge.exe`.
+  Then **re-migrated `dist-bin/teabox.db`** from the 2026-12-04 Liberty backup
+  (`Rwdback/20261205/RWD.BAK`): 888,462 items, 863,127 sales, `validate` all OK;
+  deactivations, badges and the Store's Colored Tag / photo settings carried over with
+  the new `liberty-etl` `npm run carry-over`. The 3 HT items made in Teabox were dropped
+  (Drew), so new items start again at HT-2000000 — tags printed for the old ones are void.
+  Old file: `dist-bin/arch/teabox-arch20261206-pre-remigration.db`. Details:
+  `liberty-etl/README.md`.
 - **v0.2.6** (2026-12-05) — **Colored Tag Mode** (Settings > Store, off by default;
   Owner/Admin edit, Manager views, audited). Hidden Treasures marks consignments down
   with colored tags whose colors are tracked **outside** Teabox; Teabox only knows two
@@ -249,9 +256,10 @@ so 1,303 automatically donated items were still inside 120 days — they're back
 Available in `dist-bin/teabox.db` (history entry per item, one `UNDO_AUTO_DONATE` audit
 row; copy before at `dist-bin/arch/teabox-arch20261205c-pre-undonate.db`). Only items
 whose latest status change was that automatic donation. The other 816 early donations are
-past 120 days by now, so they stay Donated. **Don't run a `teabox.exe` built before 0.2.6
-against this database with auto-donate on** — it still uses a fixed 90 days and would
-donate those 1,303 again within seconds of starting.
+past 120 days by now, so they stay Donated. (The 2026-12-06 re-migration started donations
+over; the exe redoes them at 120 days.) **Don't run a `teabox.exe` built before 0.2.6
+against `dist-bin/teabox.db` with auto-donate on** — it uses a fixed 90 days and would
+donate items still inside the 120-day period within seconds of starting.
 
 **Unclaimed consignor balances (2026-11-08):** when a consignor is confirmed never coming
 back (e.g. deceased), Sherry zeroes the account with an offsetting entry rather than a

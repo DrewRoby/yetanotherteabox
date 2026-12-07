@@ -14,7 +14,8 @@
     "backfill-transactions": "tsx scripts/backfill-transactions.ts",
     "repair-ledger": "tsx scripts/repair-ledger.ts",
     "backfill-tag-numbers": "tsx scripts/backfill-tag-numbers.ts",
-    "sync": "tsx scripts/sync.ts"
+    "sync": "tsx scripts/sync.ts",
+    "carry-over": "node scripts/carry-over.cjs"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
