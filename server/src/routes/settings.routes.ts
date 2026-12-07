@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { runAutoDonate } from "../services/expiry.service";
+import { runAutoFlip } from "../services/expiry.service";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "../lib/prisma";
@@ -43,7 +43,7 @@ async function storeSettings(storeId: string) {
       location: true,
       itemPrefix: true,
       itemStartNumber: true,
-      autoDonate: true,
+      autoFlipToStore: true,
       consignmentDays: true,
       coloredTagMode: true,
       shopperMarkdowns: true,
@@ -69,7 +69,7 @@ settingsRouter.get("/store", requireRole("SYSTEM_ADMIN", "OWNER", "MANAGER"), as
 const storeSettingsSchema = z.object({
   itemPrefix: z.string().trim().toUpperCase().regex(ITEM_PREFIX_PATTERN, "Use 1–8 letters or digits"),
   itemStartNumber: z.number().int().positive(),
-  autoDonate: z.boolean().optional(), // expired consignments → DONATED automatically (services/expiry.service.ts)
+  autoFlipToStore: z.boolean().optional(), // expired consignments → store inventory automatically (services/expiry.service.ts)
   consignmentDays: z.number().int().min(1).max(3650).optional(), // the consignment period (Hidden Treasures: 120)
   // Colored Tag Mode (services/coloredTags.service.ts)
   coloredTagMode: z.boolean().optional(),
@@ -85,14 +85,14 @@ settingsRouter.put("/store", requireRole("SYSTEM_ADMIN", "OWNER"), async (req, r
     select: {
       itemPrefix: true,
       itemStartNumber: true,
-      autoDonate: true,
+      autoFlipToStore: true,
       consignmentDays: true,
       coloredTagMode: true,
       shopperMarkdowns: true,
       consignorMarkdowns: true,
     },
   });
-  const { autoDonate, consignmentDays, coloredTagMode, shopperMarkdowns, consignorMarkdowns, ...numbering } = parsed.data;
+  const { autoFlipToStore, consignmentDays, coloredTagMode, shopperMarkdowns, consignorMarkdowns, ...numbering } = parsed.data;
   const sortedJson = <T>(steps: T[] | undefined, key: (s: T) => number) =>
     steps && JSON.stringify([...steps].sort((a, b) => key(a) - key(b)));
   const newShopper = sortedJson(shopperMarkdowns, (s) => s.months);
@@ -101,7 +101,7 @@ settingsRouter.put("/store", requireRole("SYSTEM_ADMIN", "OWNER"), async (req, r
     where: { id: storeId },
     data: {
       ...numbering,
-      ...(autoDonate !== undefined ? { autoDonate } : {}),
+      ...(autoFlipToStore !== undefined ? { autoFlipToStore } : {}),
       ...(consignmentDays !== undefined ? { consignmentDays } : {}),
       ...(coloredTagMode !== undefined ? { coloredTagMode } : {}),
       ...(newShopper !== undefined ? { shopperMarkdowns: newShopper } : {}),
@@ -136,17 +136,17 @@ settingsRouter.put("/store", requireRole("SYSTEM_ADMIN", "OWNER"), async (req, r
       after: consignmentDays,
     });
   }
-  let autoDonated = 0;
-  if (autoDonate !== undefined && autoDonate !== before.autoDonate) {
-    await recordAudit(req.session!, "Store", storeId, autoDonate ? "ENABLE_AUTO_DONATE" : "DISABLE_AUTO_DONATE", {});
+  let autoFlipped = 0;
+  if (autoFlipToStore !== undefined && autoFlipToStore !== before.autoFlipToStore) {
+    await recordAudit(req.session!, "Store", storeId, autoFlipToStore ? "ENABLE_AUTO_FLIP_TO_STORE" : "DISABLE_AUTO_FLIP_TO_STORE", {});
   }
-  // Catch up now, not at the next hourly run: when auto-donate was just turned on, or the
+  // Catch up now, not at the next hourly run: when auto-flip was just turned on, or the
   // period was shortened while it's on.
-  const autoDonateOn = autoDonate ?? before.autoDonate;
-  if (autoDonateOn && ((autoDonate && !before.autoDonate) || (periodChanged && consignmentDays! < before.consignmentDays))) {
-    autoDonated = await runAutoDonate(storeId);
+  const autoFlipOn = autoFlipToStore ?? before.autoFlipToStore;
+  if (autoFlipOn && ((autoFlipToStore && !before.autoFlipToStore) || (periodChanged && consignmentDays! < before.consignmentDays))) {
+    autoFlipped = await runAutoFlip(storeId);
   }
-  res.json({ ...(await storeSettings(storeId)), autoDonated });
+  res.json({ ...(await storeSettings(storeId)), autoFlipped });
 });
 
 // ---- Store: photo suggestions (view: Manager+, edit: Owner/Admin) ----

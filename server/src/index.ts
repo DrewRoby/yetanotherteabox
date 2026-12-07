@@ -10,7 +10,7 @@ import fs from "fs";
 import { exec } from "child_process";
 import { setupRouter } from "./routes/setup.routes";
 import { maybeAutoCompleteSetup } from "./services/setup.service";
-import { startAutoDonateTimer } from "./services/expiry.service";
+import { startAutoFlipTimer } from "./services/expiry.service";
 import { authRouter } from "./routes/auth.routes";
 import { accountsRouter } from "./routes/accounts.routes";
 import { itemsRouter } from "./routes/items.routes";
@@ -99,7 +99,7 @@ async function start() {
   const server = app.listen(port, host, () => {
     const url = `http://localhost:${port}`;
     console.log(`Teabox listening on ${url}`);
-    startAutoDonateTimer(); // expired consignments → DONATED, for stores with autoDonate on
+    startAutoFlipTimer(); // expired consignments → store inventory, for stores with autoFlipToStore on
     startPhotoSweepTimer(); // photos from intakes that were never saved
     startVisionWorker(); // photo suggestions queued while offline, or left mid-call by a restart
     if (host !== "127.0.0.1" && host !== "localhost") {

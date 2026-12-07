@@ -44,11 +44,11 @@ scratch file first, then swapped in (old file:
 `dist-bin/arch/teabox-arch20261206-pre-remigration.db`). Carried over with
 `npm run carry-over -- <old db> <new db> [--dry-run]` (`scripts/carry-over.cjs`):
 2,265 deactivations (by `legacyId`), 5 badges, and the Store's Colored Tag Mode and
-photo-suggestion settings (the 120-day period and auto-donate come from `store.yaml`).
+photo-suggestion settings (the 120-day period and the automatic expiry come from `store.yaml`).
 The 3 Teabox-made items (HT-2000000…2) were dropped on purpose (Drew), so numbering
 restarts at HT-2000000; their photo files are in `dist-bin/arch/photos-arch20261206-ht-items/`.
-The previous automatic donations aren't carried — the exe's first auto-donate pass
-redoes them at 120 days (4,358 on a test start).
+The previous automatic donations aren't carried. (Same day, expiry changed: expired
+consignments now move to store inventory — 4,358 on the first pass — see root `CLAUDE.md`.)
 
 - **The `CLIENT_TYPE_ID = 3` ("Store Account") accounts** (~46 rows, at least 3
   different real meanings mixed under one type code) are **migrated as `CONSIGNOR`

@@ -32,8 +32,8 @@ posRouter.get("/lookup", async (req, res) => {
     include: { account: ACCOUNT_FOR_PRICING, photos: MAIN_PHOTO },
   });
   if (!item) {
-    // A donated item scanned at the till is still on the floor (auto-donation marks
-    // expired consignments without anyone pulling them): offer to flip it to store
+    // A donated item scanned at the till is still on the floor (a mass donate in
+    // Inventory Audit marks items without anyone pulling them): offer to flip it to store
     // inventory and sell it (POST /items/:id/flip-to-store), rather than "not found".
     const donated = await prisma.item.findFirst({
       where: { storeId: req.session!.storeId, status: "DONATED", ...(tag ?? { sku: code }) },

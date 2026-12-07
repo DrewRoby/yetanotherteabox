@@ -29,7 +29,7 @@ model Store {
   location        String?
   itemPrefix      String   @default("TBX") // new items' SKU prefix: "<itemPrefix>-<itemNumber>" — see src/services/items.service.ts nextItemIdentity
   itemStartNumber Int      @default(1) // floor for the next new itemNumber; numbering otherwise continues from the store's highest
-  autoDonate      Boolean  @default(false) // consignments unsold after consignmentDays are marked DONATED automatically — src/services/expiry.service.ts
+  autoFlipToStore Boolean  @default(false) // consignments unsold after consignmentDays move to store inventory automatically — src/services/expiry.service.ts
   // Consignment period: a consignment unsold this many days after intake has expired —
   // it's the store's (auto-donate, flip to store, Inventory Audit "expired", Colored Tag
   // Mode's return to full price). Hidden Treasures: 120 (Drew, 2026-12-05).

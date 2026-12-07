@@ -2,6 +2,7 @@ import { prisma } from "../lib/prisma";
 import { parseTagNumber } from "../lib/barcode";
 import type { SessionClaims } from "../lib/jwt";
 import { recordAudit, recordAuditMany } from "../lib/audit";
+import { flipItemsToStore } from "./expiry.service";
 import { AUDIT_LABELS, type AuditLabel } from "../lib/enums";
 
 // Inventory Audit (/audit): an explorer over the store's *active* items (AVAILABLE or
@@ -248,7 +249,9 @@ export async function auditItems(
 
 // Sets (or clears, label = null) the audit label on the chosen items — explicit ids, or
 // everything matching `filters`. Only unapplied labels change: an applied decision has
-// already moved the item, so relabeling it would misreport what happened.
+// already moved the item, so relabeling it would misreport what happened. Exception: an
+// applied EXPIRED_TO_STORE only changed the owner — the item is still on the floor, so a
+// new label (e.g. Donate) replaces it and starts unapplied; ItemHistory keeps the flip.
 export async function setLabel(
   session: SessionClaims,
   target: { itemIds: string[] } | { filters: Filters },
@@ -268,10 +271,12 @@ export async function setLabel(
         id: { in: ids.slice(i, i + 900) },
         storeId: session.storeId,
         status: { in: ["AVAILABLE", "PENDING"] },
-        auditAppliedAt: null,
+        ...(label
+          ? { OR: [{ auditAppliedAt: null }, { auditLabel: "EXPIRED_TO_STORE", NOT: { auditLabel: label } }] }
+          : { auditAppliedAt: null }),
       },
       data: label
-        ? { auditLabel: label, auditLabeledAt: new Date(), auditLabeledById: session.sub }
+        ? { auditLabel: label, auditLabeledAt: new Date(), auditLabeledById: session.sub, auditAppliedAt: null }
         : { auditLabel: null, auditLabeledAt: null, auditLabeledById: null },
     });
     changed += res.count;
@@ -299,6 +304,8 @@ export async function applyLabel(session: SessionClaims, label: AuditLabel) {
       auditLabel: label,
       auditAppliedAt: null,
       status: { in: ["AVAILABLE", "PENDING"] },
+      // already the store's: flipping again would only reset flippedAt (Year-End Inventory's date)
+      ...(label === "EXPIRED_TO_STORE" ? { account: { accountType: { not: "STORE" }, isStoreAccount: false } } : {}),
     },
     select: { id: true, status: true, accountId: true, account: { select: { name: true } } },
   });
@@ -308,41 +315,38 @@ export async function applyLabel(session: SessionClaims, label: AuditLabel) {
       ? await prisma.account.findFirstOrThrow({ where: { storeId: session.storeId, accountType: "STORE" } })
       : null;
   const now = new Date();
+  if (storeAccount) {
+    // a flip, same as the automatic one (services/expiry.service.ts)
+    await flipItemsToStore(items, storeAccount, {
+      now,
+      changedById: session.sub,
+      activeRole: session.activeRole,
+      note: "expired consignment — Inventory Audit",
+      extra: { auditAppliedAt: now },
+    });
+  }
   for (let i = 0; i < items.length; i += 500) {
     const batch = items.slice(i, i + 500);
-    const ids = batch.map((b) => b.id);
-    await prisma.$transaction([
-      prisma.item.updateMany({
-        where: { id: { in: ids } },
-        data: storeAccount
-          ? // a flip, same as services/expiry.service.ts flipToStore
-            { accountId: storeAccount.id, auditAppliedAt: now, consignmentType: "Expired Consignment", flippedAt: now }
-          : { status: APPLY_STATUS[label]!, auditAppliedAt: now, ...(label === "DONATE" ? { donatedAt: now } : {}) },
-      }),
-      prisma.itemHistory.createMany({
-        data: batch.map((b) =>
-          storeAccount
-            ? {
-                itemId: b.id,
-                changeType: "EDIT",
-                oldValue: `account: ${b.account.name}`,
-                newValue: `account: ${storeAccount.name} (expired consignment — Inventory Audit)`,
-                changedById: session.sub,
-                activeRole: session.activeRole,
-                timestamp: now,
-              }
-            : {
-                itemId: b.id,
-                changeType: "STATUS_CHANGE",
-                oldValue: b.status,
-                newValue: `${APPLY_STATUS[label]} (Inventory Audit: ${label})`,
-                changedById: session.sub,
-                activeRole: session.activeRole,
-                timestamp: now,
-              }
-        ),
-      }),
-    ]);
+    if (!storeAccount) {
+      const ids = batch.map((b) => b.id);
+      await prisma.$transaction([
+        prisma.item.updateMany({
+          where: { id: { in: ids } },
+          data: { status: APPLY_STATUS[label]!, auditAppliedAt: now, ...(label === "DONATE" ? { donatedAt: now } : {}) },
+        }),
+        prisma.itemHistory.createMany({
+          data: batch.map((b) => ({
+            itemId: b.id,
+            changeType: "STATUS_CHANGE",
+            oldValue: b.status,
+            newValue: `${APPLY_STATUS[label]} (Inventory Audit: ${label})`,
+            changedById: session.sub,
+            activeRole: session.activeRole,
+            timestamp: now,
+          })),
+        }),
+      ]);
+    }
     await recordAuditMany(
       session,
       "Item",

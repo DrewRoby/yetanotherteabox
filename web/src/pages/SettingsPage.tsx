@@ -86,8 +86,8 @@ interface StoreSettings {
   highestItemNumber: number; // 0 when the store has no items
   nextItemNumber: number;
   nextSku: string;
-  autoDonate: boolean;
-  autoDonated?: number; // PUT only: items donated right away when the switch was turned on
+  autoFlipToStore: boolean;
+  autoFlipped?: number; // PUT only: items moved to store inventory right away when the switch was turned on
   coloredTagMode: boolean;
   shopperMarkdowns: ShopperStep[];
   consignorMarkdowns: ConsignorStep[];
@@ -101,7 +101,7 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
   const [settings, setSettings] = useState<StoreSettings | null>(null);
   const [prefix, setPrefix] = useState("");
   const [start, setStart] = useState("");
-  const [autoDonate, setAutoDonate] = useState(false);
+  const [autoFlipToStore, setAutoFlipToStore] = useState(false);
   const [days, setDays] = useState("");
   const [coloredTagMode, setColoredTagMode] = useState(false);
   const [shopperSteps, setShopperSteps] = useState<StepDraft[]>([]);
@@ -113,7 +113,7 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
     setSettings(next);
     setPrefix(next.itemPrefix);
     setStart(String(next.itemStartNumber));
-    setAutoDonate(next.autoDonate);
+    setAutoFlipToStore(next.autoFlipToStore);
     setDays(String(next.consignmentDays));
     setColoredTagMode(next.coloredTagMode);
     setShopperSteps(next.shopperMarkdowns.map((s) => ({ when: String(s.months), percentOff: String(s.percentOff) })));
@@ -205,21 +205,22 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
         <input
           type="checkbox"
           className="mt-1"
-          checked={autoDonate}
+          checked={autoFlipToStore}
           disabled={!canEdit}
           onChange={(e) => {
-            setAutoDonate(e.target.checked);
+            setAutoFlipToStore(e.target.checked);
             setSaved(null);
           }}
         />
-        <span>Donate automatically after {periodLabel} days</span>
+        <span>Move to store inventory automatically after {periodLabel} days</span>
       </label>
       <p className="text-xs text-gray-500 mb-4">
-        Consignments still unsold {periodLabel} days after intake are marked Donated on their own. If one is still on the floor, flip it to
-        store inventory from its item page — or just scan it at the register, which offers to.
-        {autoDonate && !settings.autoDonate && ` Turning this on donates everything already past ${periodLabel} days when you save.`}
-        {autoDonate && settings.autoDonate && daysValid && daysNumber < settings.consignmentDays &&
-          ` Shortening the period donates everything already past ${daysNumber} days when you save.`}
+        Consignments still unsold {periodLabel} days after intake become the store's on their own: they stay on the floor, moved to the
+        Store-Owned Inventory account, and sell at full price with nothing owed to the consignor. To clear some out, use Inventory
+        Audit's "Flipped from consignment" view and the Donate label.
+        {autoFlipToStore && !settings.autoFlipToStore && ` Turning this on moves everything already past ${periodLabel} days when you save.`}
+        {autoFlipToStore && settings.autoFlipToStore && daysValid && daysNumber < settings.consignmentDays &&
+          ` Shortening the period moves everything already past ${daysNumber} days when you save.`}
       </p>
       <h3 className="font-bold uppercase text-xs mb-1 mt-6">Colored Tag Mode</h3>
       <label className="flex items-start gap-2 text-sm mb-1">
@@ -282,7 +283,7 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
                 const next = await api.put<StoreSettings>("/settings/store", {
                   itemPrefix: prefix,
                   itemStartNumber: startNumber,
-                  autoDonate,
+                  autoFlipToStore,
                   consignmentDays: daysNumber,
                   coloredTagMode,
                   ...(shopperParsed ? { shopperMarkdowns: shopperParsed } : {}),
@@ -290,7 +291,7 @@ function StoreTab({ canEdit }: { canEdit: boolean }) {
                 });
                 load(next);
                 setSaved(
-                  next.autoDonated ? `Saved — ${next.autoDonated.toLocaleString()} expired consignments marked donated.` : "Saved."
+                  next.autoFlipped ? `Saved — ${next.autoFlipped.toLocaleString()} expired consignments moved to store inventory.` : "Saved."
                 );
               } catch (err) {
                 setError(err instanceof ApiError ? err.message : "Could not save.");

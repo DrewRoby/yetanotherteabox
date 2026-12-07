@@ -20,9 +20,10 @@ export interface AccountScopedRoleEntry {
 }
 
 export interface StoreConfig {
-  // autoDonate → Store.autoDonate: expired consignments become DONATED automatically.
+  // autoFlipToStore → Store.autoFlipToStore: expired consignments move to store inventory
+  // automatically (was autoDonate → DONATED until 2026-12-06; the old key is refused).
   // consignmentDays → Store.consignmentDays: the consignment period (Teabox default 90).
-  store: { name: string; location: string; autoDonate?: boolean; consignmentDays?: number };
+  store: { name: string; location: string; autoFlipToStore?: boolean; consignmentDays?: number };
   // New Teabox items' tag numbering (Store.itemPrefix / itemStartNumber). "auto" =
   // the next round number above the source system's highest item number.
   items: { prefix?: string; startNumber?: number | "auto" };
@@ -83,11 +84,15 @@ export function loadStoreConfig(configPath = path.join(__dirname, "store.yaml"))
     items.startNumber = start;
   }
 
+  if (raw.store.autoDonate != null) {
+    throw new Error(`${configPath}: store.autoDonate was renamed store.autoFlipToStore (expired consignments now move to store inventory, not Donated)`);
+  }
+
   return {
     store: {
       name: raw.store.name.trim(),
       location: (raw.store.location ?? "").trim(),
-      ...(raw.store.autoDonate != null ? { autoDonate: raw.store.autoDonate === true } : {}),
+      ...(raw.store.autoFlipToStore != null ? { autoFlipToStore: raw.store.autoFlipToStore === true } : {}),
       ...(raw.store.consignmentDays != null ? { consignmentDays: parseConsignmentDays(raw.store.consignmentDays) } : {}),
     },
     items,

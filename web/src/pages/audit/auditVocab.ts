@@ -41,7 +41,7 @@ const VALUE_LABELS: Partial<Record<Dimension, Record<string, string>>> = {
     purchased: "Purchased",
     trade: "Trade",
     "walk-in": "Walk-in donation",
-    flipped: "Expired consignment, kept",
+    flipped: "Expired consignment → store",
     "store-unknown": "Store-owned, not recorded",
   },
   expired: { expired: "Expired", "in-period": "In consignment period", "n/a": "Not consigned" },

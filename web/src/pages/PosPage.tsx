@@ -81,7 +81,7 @@ export function PosPage() {
       );
       addToCart(item);
     } catch (err) {
-      // An auto-donated consignment that's still on the floor: offer to flip it to store
+      // A donated item that's still on the floor: offer to flip it to store
       // inventory and ring it up (server: POST /items/:id/flip-to-store).
       const donated = err instanceof ApiError && err.status === 409 ? (err.body as { donated?: PosItem } | null)?.donated : undefined;
       if (donated) {
@@ -103,7 +103,7 @@ export function PosPage() {
 
   async function offerFlip(item: PosItem) {
     const ok = window.confirm(
-      `${itemNo(item)} "${item.description}" is marked donated — its consignment expired.
+      `${itemNo(item)} "${item.description}" is marked donated.
 
 ` +
         "It's still here, so flip it to store inventory and ring it up? The store keeps the sale."

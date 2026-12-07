@@ -1,4 +1,4 @@
-<!-- migration-spec-freshness: schema.prisma=140253fc enums.ts=1ac1c2a6 -->
+<!-- migration-spec-freshness: schema.prisma=a8f72326 enums.ts=c100d81a -->
 # Teabox Consignment — Data Model Migration Spec (SQL Server source)
 
 Status: **living document**. Update this file whenever the Prisma schema
@@ -256,7 +256,7 @@ open questions at the end of this document.
   `ITEM_UDF_STATUS_ID`/`DISCONTINUED`/`UNUSED_IND` (unused), `CLIENT.INACTIVE_TS` (3 rows).
 - `ITEM.COST` is genuinely populated (real values like `1, 3, 5, 2, 0`, not a
   default-only column) — **confirms this spec's flagged cost-basis gap is real**.
-  Added `Item.cost` (nullable `Float`) to `schema.prisma`. Now writable at intake/edit for store-owned items (2026-11-08). Related: `Store.autoDonate` and `Item.donatedAt`/`flippedAt` (consignment expiry) have no Liberty source — Liberty enforced no consignment period; `store.yaml`'s `store.autoDonate` sets the flag at migration.
+  Added `Item.cost` (nullable `Float`) to `schema.prisma`. Now writable at intake/edit for store-owned items (2026-11-08). Related: `Store.autoFlipToStore` and `Item.donatedAt`/`flippedAt` (consignment expiry) have no Liberty source — Liberty enforced no consignment period; `store.yaml`'s `store.autoFlipToStore` sets the flag at migration (was `autoDonate` until 2026-12-06, when expiry changed from Donated to store inventory).
 - `ITEM.PRICE_CODE_ID` → `PRICE_CODE.STORE_PCT` is the split, and **it's the store's
   cut, not the consignor's** — directly confirmed from real rows: `"60S/40C"` (60%
   store/40% consignor) has `STORE_PCT = 60`; `"60C/40S"` has `STORE_PCT = 40`; `"100%
@@ -424,7 +424,7 @@ beyond `NOT NULL` and `UNIQUE`) / migration guidance.
 | `itemPrefix` / `itemStartNumber` | `String` / `Int` | defaults `"TBX"` / `1` | New Teabox items are tagged `<itemPrefix>-<number>`, numbered one past the store's highest `Item.itemNumber` but never below `itemStartNumber`. Set them so post-migration tags are visibly distinct from migrated ones — Hidden Treasures: `HT`, start `2000000` (`store.yaml` `items.startNumber: auto` = next round number above Liberty's highest `ITEM_ID`, 1,162,674). |
 | `location` | `String?` | optional | Free text, e.g. `"Springfield, IL"` in seed data — no structured address fields exist. If the source has structured address columns, concatenate; don't add columns without a schema migration. |
 | `createdAt` | `DateTime` | default now | Set to the source shop's actual founding/go-live date if known and meaningful for reporting; otherwise migration date is fine — nothing keys off it besides display. |
-| `autoDonate` | `Boolean` | default `false` | Consignment expiry (no Liberty source; `store.yaml` `store.autoDonate`). |
+| `autoFlipToStore` | `Boolean` | default `false` | Consignment expiry: expired consignments move to the built-in STORE account automatically (no Liberty source; `store.yaml` `store.autoFlipToStore`). Was `autoDonate` (→ Donated) until 2026-12-06. |
 | `consignmentDays` | `Int` | default `90` | The consignment period: unsold this many days after intake, a consignment is the store's (auto-donate, flip to store, Inventory Audit's "expired", Colored Tag Mode's return to full price). Liberty keeps it per price code (`PRICE_CODE.EXPIRE_DT`, days; `PICKUP_DT` the pickup deadline): the main code, 1 "50/50" (825k of 885k items), has `EXPIRE_DT = 120`, `PICKUP_DT = 90`; most others 0 (none), "50/50, 20% off after 60 days" 210. Teabox has one period per store, set from `store.yaml` `store.consignmentDays` — **Hidden Treasures: 120** (Drew, 2026-12-05; matches price code 1). Also `SETUP_CONSIGNMENT_DAYS` in `config.env` for a fresh install. |
 | `coloredTagMode` | `Boolean` | default `false` | **Colored Tag Mode** (0.2.6): separate shopper and consignor markdown schedules for live consignments (`server/src/services/coloredTags.service.ts`). No migration source; leave off and let the owner turn it on in Settings > Store. |
 | `shopperMarkdowns` / `consignorMarkdowns` | `String?` (JSON) | null = built-in defaults | Step lists: shopper `[{ months, percentOff }]` (whole local months from the 1st of the month after intake), consignor `[{ days, percentOff }]` (days from intake). Leave null. The consignor default is Liberty's own `MARKDOWN` schedule for price code 1 ("50/50", 825k of 885k items): `MARKDOWN_PERCENT` is the % of price *remaining*, so 75/50/25 at 30/60/90 days = 25/50/75% off. A shop whose price codes carry a different schedule could load it here; Teabox has one schedule per store, not per price code. |

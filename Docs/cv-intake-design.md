@@ -401,7 +401,7 @@ accurate for it.
 
 ### 5.4 Job queue and offline behavior
 
-- An **in-process worker** (like `startAutoDonateTimer`) takes `QUEUED` jobs oldest
+- An **in-process worker** (like `startAutoFlipTimer`) takes `QUEUED` jobs oldest
   first, runs **2 at a time**, retries up to 3 times with backoff on network errors
   or 429/5xx responses, and on a 4xx or refusal marks the job `FAILED` with no retry.
 - **Offline:** a failed connection leaves the job `QUEUED`, and the worker backs off

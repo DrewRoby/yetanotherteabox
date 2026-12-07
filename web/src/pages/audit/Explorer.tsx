@@ -68,6 +68,9 @@ export interface ExplorerState {
 // One-click starting points for the questions this page exists to answer.
 const PRESETS: { label: string; filters: Filters; groupBy: Dimension }[] = [
   { label: "Expired consignments", filters: { expired: ["expired"] }, groupBy: "age" },
+  // Expired consignments the store took over (automatically after the consignment period,
+  // or by hand) — the place to pick what to donate: select, label Donate, apply.
+  { label: "Flipped from consignment", filters: { acquired: ["flipped"] }, groupBy: "category" },
   { label: "Never tagged", filters: { tagged: ["never"] }, groupBy: "owner" },
   { label: "Inactive owners", filters: { accountStatus: ["inactive"] }, groupBy: "age" },
   {

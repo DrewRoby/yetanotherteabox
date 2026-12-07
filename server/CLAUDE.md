@@ -30,7 +30,7 @@ no shared package).
 
 - `User` — auth identity only (email/passwordHash/name, plus `badgeCodeHash`/`badgeIssuedAt` for sign-in-sheet badges — see "Sign-in-sheet badges" below). Never carries roles directly.
 - `UserRole` — `(userId, role, storeId, accountId?)`. One row per role a person holds; a user with both `MANAGER` and `CONSIGNOR` rows still only acts as one per session. `accountId` set for account-scoped roles (Consignor/Vendor/Donor/Booth Owner) — links the grant to the `Account` it acts on.
-- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values"). `autoDonate` (see "Consignment expiry"); `coloredTagMode` + `shopperMarkdowns`/`consignorMarkdowns` (see "Colored Tag Mode"); `vision*` = photo-suggestion settings (see "Photo suggestions").
+- `Store` — one per shop. `itemPrefix`/`itemStartNumber` drive new item tags (see "Barcode values"). `autoFlipToStore` (see "Consignment expiry"); `coloredTagMode` + `shopperMarkdowns`/`consignorMarkdowns` (see "Colored Tag Mode"); `vision*` = photo-suggestion settings (see "Photo suggestions").
 - `Account` — polymorphic party items/payouts attach to: `accountType ∈ {CONSIGNOR, VENDOR, DONOR, BOOTH_OWNER, STORE, HOLDING}` (`HOLDING` = Lost & Found — see "Lost & Found" under Accounts). Every store has exactly one `STORE`-type account (store-owned inventory) so intake always has a target. `isStoreAccount` flags *additional* store-owned accounts (a shop's per-year "2019 Inventory" buckets, kept separate for their history) under an ordinary `CONSIGNOR`/`VENDOR`/`BOOTH_OWNER` type. **`isBalanceBearing()` (`src/services/accounts.service.ts`) is the one rule for "is this account owed money"** — balance-bearing type *and* not flagged; checkout credits, payouts, `serializeAccount()`'s balance stripping (Donor/Store/flagged — removed from the API response, not just hidden in the UI) and the dashboard's pending-payout total (`BALANCE_BEARING_WHERE`) all use it. Don't test `BALANCE_BEARING_ACCOUNT_TYPES` alone. `isActive` = dormant flag (see "Active flag" under Accounts). `lastSaleAt` is denormalized (see Accounts). `accountNumber` (`@@unique([storeId, accountNumber])`) is the number staff know an account by and `nextItemNumber` its item-tag counter — see "Account and tag numbers". `mailingAddress` (free text, like `Store.location`) and `paymentMethod` have **no current write path** — populated only by direct SQL (e.g. a migration), not reachable via any route or UI today.
 - `Item` — `accountId` is **required** (no intake without an account). `status ∈ {PENDING, AVAILABLE, SOLD, DONATED, DISPOSED, RETURNED}`. `consignmentType` = how the store got a store-owned item (`CONSIGNMENT_TYPES`: Buy-Outright, Trade, Walk-in Donation, Expired Consignment; null = consigned) and `cost` its cost basis — set at intake (store-owned accounts only) or by a Manager+ edit; see "Consignment expiry, flips and acquisition". `donatedAt` / `flippedAt` stamp donation and flip-to-store. `sku` is also the barcode value (see below) — POS scan lookup, the printed tag, and the web `Barcode` component all key off it. `itemNumber` (`@@unique([storeId, itemNumber])`) is the number encoded in `sku` — see "Barcode values" for the invariant. `tagAccountNumber`/`accountItemNumber` are the human item number "4545-12" — see "Account and tag numbers". `soldAt`/`paidOutAt` are denormalized latest sale/payout dates for list sorting (see "Item lists"). `claimedAt` = when the item was claimed off a Lost & Found account (see Accounts).
 - `ItemHistory`, `Sale`, `Device`, `Heartbeat` — as named.
@@ -351,42 +351,53 @@ Labels: `AUDIT_LABELS` in `lib/enums.ts`. Everything is Manager+ except apply.
 
 ## Consignment expiry, flips and acquisition (`src/services/expiry.service.ts`, 2026-11-08)
 
-Hidden Treasures' policy (owner, 2026-11-08): almost nobody collects unsold items, so a
-consignment unsold after the store's **consignment period** is **donated**; now and
-then a nice overlooked one is kept as store inventory instead (a **flip**).
+A consignment unsold after the store's **consignment period** is the store's. Since
+2026-12-06 (Drew) Teabox **flips it to store inventory** automatically — it stays on the
+floor, owned by the built-in STORE account — and staff choose what to donate afterwards
+with Inventory Audit's mass donate. (2026-11-08 to 12-06 it was marked DONATED instead,
+per Sherry's "almost nobody collects them"; the column was `Store.autoDonate`.)
 
 **The period is per store: `Store.consignmentDays`** (default `DEFAULT_CONSIGNMENT_DAYS` =
 90 in `lib/enums.ts`; Hidden Treasures **120**, Drew 2026-12-05 — Liberty's main price
-code also expires at 120). It drives auto-donate, `flipReason()`, Inventory Audit's
+code also expires at 120). It drives the automatic flip, `flipReason()`, Inventory Audit's
 `expired`/`age` and Colored Tag Mode's return to full price. Set in Settings > Store
 (`PUT /settings/store { consignmentDays }`, 1–3650, Owner/Admin, audited
-`UPDATE_CONSIGNMENT_DAYS`; shortening it while auto-donate is on runs the job at once),
+`UPDATE_CONSIGNMENT_DAYS`; shortening it while auto-flip is on runs the job at once),
 at setup by `SETUP_CONSIGNMENT_DAYS` (`config.env`), or by liberty-etl's `store.yaml`
 `store.consignmentDays`. Code that needs it reads the store row — don't reintroduce a
 constant.
 
-- `Store.autoDonate` (Settings > Store, Owner/Admin; audited `ENABLE_`/`DISABLE_AUTO_DONATE`;
-  turning it on runs the job at once and the PUT returns `autoDonated`). `runAutoDonate()`
-  marks every `expiredConsignmentWhere()` item `DONATED` + `donatedAt`: AVAILABLE/PENDING,
-  on a `CONSIGNOR` account (not flagged store, not Vendor/Booth Owner/Holding), past the
-  store's period, with an effective split > 0. **Ignores `donateIfUnsold`** — store policy overrides
-  the consignor's old flag. History entries have `changedById` null and
-  `activeRole: "SYSTEM"`; one `AUTO_DONATE` audit row per run. `startAutoDonateTimer()`
-  (`index.ts`) runs it 5s after start, then hourly — an install isn't always running.
+- `Store.autoFlipToStore` (Settings > Store, Owner/Admin; audited
+  `ENABLE_`/`DISABLE_AUTO_FLIP_TO_STORE`; turning it on runs the job at once and the PUT
+  returns `autoFlipped`). `runAutoFlip()` moves every `expiredConsignmentWhere()` item —
+  AVAILABLE/PENDING, on a `CONSIGNOR` account (not flagged store, not Vendor/Booth
+  Owner/Holding), past the store's period, effective split > 0 — to the STORE account via
+  `flipItemsToStore()` (status unchanged, `consignmentType: "Expired Consignment"`,
+  `flippedAt`, tag number kept). **Ignores `donateIfUnsold`** — store policy overrides the
+  consignor's old flag (Audit's "Donate if unsold" facet finds them). History entries have
+  `changedById` null and `activeRole: "SYSTEM"`; one `AUTO_FLIP_TO_STORE` audit row per run.
+  `startAutoFlipTimer()` (`index.ts`) runs it 5s after start, then hourly. Flipped items
+  count in Year-End Inventory from `flippedAt`, and Colored Tag Mode never marks them down
+  (store stock).
+- **Mass donate** = Inventory Audit: "Flipped from consignment" preset (`acquired=flipped`),
+  select (or "select all N matching"), label Donate, Owner/Admin applies. A label replaces an
+  *applied* `EXPIRED_TO_STORE` (the item is still on the floor) and starts unapplied;
+  applying `EXPIRED_TO_STORE` skips items already store-owned, so `flippedAt` isn't reset.
 - `flipToStore()` / `POST /items/:id/flip-to-store` (staff **and Register**): a DONATED
   item, or an expired consignment still on the floor (`flipReason()`, also returned as
   `flippable` by `GET /items/:id`), goes back to AVAILABLE on the built-in `STORE`
   account with `consignmentType: "Expired Consignment"` and `flippedAt` (the store's
   acquisition date for the year-end count); tag number unchanged; audited
-  `FLIP_TO_STORE`. Inventory Audit's Expired → Store apply sets the same fields.
+  `FLIP_TO_STORE`. The automatic job and Inventory Audit's Expired → Store apply share
+  `flipItemsToStore()`.
 - POS `/lookup` answers **409 `{ donated }`** when the code matches a DONATED item (not
-  404), so the register can offer the flip — auto-donation marks items nobody pulled.
+  404), so the register can offer the flip — a mass donate marks items nobody pulled.
 - Intake accepts `consignmentType` (`INTAKE_CONSIGNMENT_TYPES`) and `cost` only for
   store-owned accounts (400 otherwise); `PATCH /items/:id` edits both (Manager+, allowed
   on sold items). Every path that sets `DONATED` stamps `donatedAt` (and leaving it clears
   it). Audit dimension `acquired` breaks the active set down by it.
 - liberty-etl `sync` treats items with `donatedAt`/`flippedAt`/`claimedAt` as Teabox-edited,
-  so Liberty (still saying Available) can't undo an automatic donation or a flip.
+  so Liberty (still saying Available) can't undo a donation or a flip.
 
 ## Item edit / delete (`src/routes/items.routes.ts`)
 

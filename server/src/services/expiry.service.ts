@@ -3,18 +3,19 @@ import { prisma } from "../lib/prisma";
 import type { SessionClaims } from "../lib/jwt";
 import { recordAudit } from "../lib/audit";
 
-// Consignment expiry (Hidden Treasures' policy, confirmed by the owner 2026-11-08; the
-// period is Store.consignmentDays — 120 days there, 90 by default):
-// almost nobody collects unsold items after the consignment period, so an expired
-// consignment is DONATED — and with Store.autoDonate on, Teabox marks it so itself
-// instead of leaving it "Available" forever. Occasionally a nice overlooked item is
-// kept and becomes store inventory instead: flipToStore() below, reachable from the
-// item page and from the register when a donated item is scanned (it was still on
-// the floor). Both apply regardless of the consignor's old "donate if unsold" flag —
-// the store's policy overrides it.
+// Consignment expiry (Hidden Treasures' policy; the period is Store.consignmentDays —
+// 120 days there, 90 by default): an unsold consignment past the consignment period is
+// the store's. With Store.autoFlipToStore on, Teabox moves it to store inventory itself
+// (Drew, 2026-12-06 — it used to mark it DONATED): it stays on the floor, now on the
+// built-in STORE account, so a later sale credits nobody. Staff decide what to get rid
+// of afterwards — Inventory Audit's "Flipped from consignment" preset + the Donate label
+// is the mass donate. flipToStore() below does the same for one item by hand (item page,
+// or the register when a donated item is scanned). Both ignore the consignor's old
+// "donate if unsold" flag — the store's policy overrides it.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SYSTEM_ROLE = "SYSTEM"; // ItemHistory.activeRole / AuditLog.activeRole for automatic changes
+export const EXPIRED_CONSIGNMENT = "Expired Consignment"; // Item.consignmentType of a flipped item
 
 // An expired consignment: still on the floor, on an ordinary consignor's account, in
 // past the consignment period, and actually consigned — an item whose split pays the
@@ -33,11 +34,44 @@ export function expiredConsignmentWhere(storeId: string, consignmentDays: number
   };
 }
 
-// Marks every expired consignment DONATED, for each store with autoDonate on (or just
-// `storeId`). Idempotent; safe to run as often as you like. Returns how many changed.
-export async function runAutoDonate(storeId?: string): Promise<number> {
+// Moves consignments to the store's built-in STORE account in batches: consignmentType
+// "Expired Consignment", flippedAt = now (the store's acquisition date, for Year-End
+// Inventory), status unchanged, tag number kept (it's what's printed on the tag). One
+// ItemHistory entry per item. Shared by the automatic job and Inventory Audit's
+// "Expired → Store" label (which passes `extra` to mark the label applied).
+export async function flipItemsToStore(
+  items: { id: string; account: { name: string } }[],
+  storeAccount: { id: string; name: string },
+  opts: { now: Date; changedById: string | null; activeRole: string; note: string; extra?: Prisma.ItemUpdateManyMutationInput }
+) {
+  for (let k = 0; k < items.length; k += 500) {
+    const batch = items.slice(k, k + 500);
+    await prisma.$transaction([
+      prisma.item.updateMany({
+        where: { id: { in: batch.map((b) => b.id) } },
+        data: { accountId: storeAccount.id, consignmentType: EXPIRED_CONSIGNMENT, flippedAt: opts.now, ...opts.extra },
+      }),
+      prisma.itemHistory.createMany({
+        data: batch.map((b) => ({
+          itemId: b.id,
+          changeType: "EDIT",
+          oldValue: `account: ${b.account.name}`,
+          newValue: `account: ${storeAccount.name} (${opts.note})`,
+          changedById: opts.changedById,
+          activeRole: opts.activeRole,
+          timestamp: opts.now,
+        })),
+      }),
+    ]);
+  }
+}
+
+// Moves every expired consignment to store inventory, for each store with
+// autoFlipToStore on (or just `storeId`). Idempotent — a flipped item is store-owned,
+// so it never matches again. Returns how many moved.
+export async function runAutoFlip(storeId?: string): Promise<number> {
   const stores = await prisma.store.findMany({
-    where: { autoDonate: true, ...(storeId ? { id: storeId } : {}) },
+    where: { autoFlipToStore: true, ...(storeId ? { id: storeId } : {}) },
     select: { id: true, consignmentDays: true },
   });
   let total = 0;
@@ -45,39 +79,25 @@ export async function runAutoDonate(storeId?: string): Promise<number> {
     const now = new Date();
     const items = await prisma.item.findMany({
       where: expiredConsignmentWhere(store.id, store.consignmentDays, now),
-      select: { id: true, status: true },
+      select: { id: true, account: { select: { name: true } } },
     });
-    for (let k = 0; k < items.length; k += 500) {
-      const batch = items.slice(k, k + 500);
-      await prisma.$transaction([
-        prisma.item.updateMany({
-          where: { id: { in: batch.map((b) => b.id) }, status: { in: ["AVAILABLE", "PENDING"] } },
-          data: { status: "DONATED", donatedAt: now },
-        }),
-        prisma.itemHistory.createMany({
-          data: batch.map((b) => ({
-            itemId: b.id,
-            changeType: "STATUS_CHANGE",
-            oldValue: b.status,
-            newValue: `DONATED (consignment expired after ${store.consignmentDays} days — automatic)`,
-            changedById: null,
-            activeRole: SYSTEM_ROLE,
-            timestamp: now,
-          })),
-        }),
-      ]);
-    }
-    if (items.length) {
-      await prisma.auditLog.create({
-        data: {
-          entity: "Store",
-          entityId: store.id,
-          action: "AUTO_DONATE",
-          activeRole: SYSTEM_ROLE,
-          details: JSON.stringify({ items: items.length, consignmentDays: store.consignmentDays }),
-        },
-      });
-    }
+    if (items.length === 0) continue;
+    const storeAccount = await prisma.account.findFirstOrThrow({ where: { storeId: store.id, accountType: "STORE" } });
+    await flipItemsToStore(items, storeAccount, {
+      now,
+      changedById: null,
+      activeRole: SYSTEM_ROLE,
+      note: `consignment expired after ${store.consignmentDays} days — automatic`,
+    });
+    await prisma.auditLog.create({
+      data: {
+        entity: "Store",
+        entityId: store.id,
+        action: "AUTO_FLIP_TO_STORE",
+        activeRole: SYSTEM_ROLE,
+        details: JSON.stringify({ items: items.length, consignmentDays: store.consignmentDays, toAccountId: storeAccount.id }),
+      },
+    });
     total += items.length;
   }
   return total;
@@ -85,11 +105,11 @@ export async function runAutoDonate(storeId?: string): Promise<number> {
 
 // Runs the job now and then hourly while the server is up — a shop's install isn't
 // always running, so "daily at midnight" could be missed; hourly catches up on start.
-export function startAutoDonateTimer() {
+export function startAutoFlipTimer() {
   const run = () =>
-    runAutoDonate()
-      .then((n) => n && console.log(`Auto-donate: ${n.toLocaleString()} expired consignment(s) marked DONATED`))
-      .catch((err) => console.error("Auto-donate failed", err));
+    runAutoFlip()
+      .then((n) => n && console.log(`Auto-flip: ${n.toLocaleString()} expired consignment(s) moved to store inventory`))
+      .catch((err) => console.error("Auto-flip failed", err));
   setTimeout(run, 5_000).unref();
   setInterval(run, 60 * 60 * 1000).unref();
 }
@@ -161,7 +181,7 @@ export async function flipToStore(session: SessionClaims, itemId: string) {
       status: "AVAILABLE",
       donatedAt: null,
       ...(storeOwned ? {} : { accountId: storeAccount.id }),
-      ...(fromConsignment ? { consignmentType: "Expired Consignment", flippedAt: now } : {}),
+      ...(fromConsignment ? { consignmentType: EXPIRED_CONSIGNMENT, flippedAt: now } : {}),
       history: {
         create: history.map((h) => ({ ...h, timestamp: now, changedBy: { connect: { id: session.sub } }, activeRole: session.activeRole })),
       },

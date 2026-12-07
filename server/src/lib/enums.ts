@@ -57,7 +57,7 @@ export const INTAKE_CONSIGNMENT_TYPES: ConsignmentType[] = ["Buy-Outright", "Tra
 
 // Default consignment period for a new store (Store.consignmentDays — each store sets its
 // own in Settings > Store; Hidden Treasures uses 120): unsold after this many days, a
-// consignment is the store's to donate (Store.autoDonate) or keep (flip to store).
+// consignment is the store's (flipped to store inventory — automatically with Store.autoFlipToStore).
 export const DEFAULT_CONSIGNMENT_DAYS = 90;
 
 // Photo.role / Photo.source — item photos (src/services/photos.service.ts). LABEL is the

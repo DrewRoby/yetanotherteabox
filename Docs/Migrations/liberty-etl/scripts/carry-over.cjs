@@ -47,7 +47,7 @@ try {
       visionModel = (SELECT visionModel FROM o.Store),
       visionMonthlyCapCents = (SELECT visionMonthlyCapCents FROM o.Store),
       visionFieldStyle = (SELECT visionFieldStyle FROM o.Store)`);
-  out.storeNow = one(`SELECT name, itemPrefix, itemStartNumber, autoDonate, consignmentDays, coloredTagMode,
+  out.storeNow = one(`SELECT name, itemPrefix, itemStartNumber, autoFlipToStore, consignmentDays, coloredTagMode,
       visionEnabled, visionModel, visionMonthlyCapCents, visionFieldStyle FROM main.Store`);
 
   console.log(out);

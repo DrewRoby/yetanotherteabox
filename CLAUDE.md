@@ -117,6 +117,17 @@ Treasures cutover. Details live in `server/CLAUDE.md` / `web/CLAUDE.md`:
   (Drew), so new items start again at HT-2000000 — tags printed for the old ones are void.
   Old file: `dist-bin/arch/teabox-arch20261206-pre-remigration.db`. Details:
   `liberty-etl/README.md`.
+  Then **expired consignments flip to store inventory instead of being donated** (Drew):
+  `Store.autoDonate` → `autoFlipToStore` (migration `20261206200000_auto_flip_to_store`, a
+  plain column rename; Settings > Store "Move to store inventory automatically after N
+  days"; `store.yaml` `store.autoFlipToStore`, the old key is refused). The hourly job
+  moves them to the built-in STORE account, still on the floor, tag unchanged. Mass donate
+  stays in Inventory Audit (label Donate → Apply), now with a **"Flipped from
+  consignment"** preset; an applied Expired → Store label can now be replaced by Donate.
+  Tested on a copy of `teabox.db`: 4,358 flipped in 1.5s, a second run 0; 857 mass-donated
+  through the UI. `dist-bin/teabox.db` migrated (copy before:
+  `dist-bin/arch/teabox-arch20261206b-pre-autoflip.db`); the flip happens when the exe next
+  starts. See `server/CLAUDE.md` "Consignment expiry".
 - **v0.2.6** (2026-12-05) — **Colored Tag Mode** (Settings > Store, off by default;
   Owner/Admin edit, Manager views, audited). Hidden Treasures marks consignments down
   with colored tags whose colors are tracked **outside** Teabox; Teabox only knows two
@@ -256,10 +267,15 @@ so 1,303 automatically donated items were still inside 120 days — they're back
 Available in `dist-bin/teabox.db` (history entry per item, one `UNDO_AUTO_DONATE` audit
 row; copy before at `dist-bin/arch/teabox-arch20261205c-pre-undonate.db`). Only items
 whose latest status change was that automatic donation. The other 816 early donations are
-past 120 days by now, so they stay Donated. (The 2026-12-06 re-migration started donations
-over; the exe redoes them at 120 days.) **Don't run a `teabox.exe` built before 0.2.6
-against `dist-bin/teabox.db` with auto-donate on** — it uses a fixed 90 days and would
-donate items still inside the 120-day period within seconds of starting.
+past 120 days by now, so they stay Donated. All of this was superseded on 2026-12-06: the
+re-migration started over, and expired consignments now **move to store inventory** instead
+of being donated (see v0.2.7). **An exe built before that change can't run against
+`dist-bin/teabox.db`** — `Store.autoDonate` was renamed `autoFlipToStore`, so its store
+queries fail.
+**Tell Sherry (2026-12-06):** expired consignments now stay on the books as store stock
+until someone donates them (Inventory Audit > "Flipped from consignment" > label Donate >
+Apply). Until they're cleared out, Year-End Inventory (her IRS count) includes them,
+dated by when they flipped.
 
 **Unclaimed consignor balances (2026-11-08):** when a consignor is confirmed never coming
 back (e.g. deceased), Sherry zeroes the account with an offsetting entry rather than a
